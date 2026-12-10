@@ -2,9 +2,9 @@
 
 A prototype of [www.wikipedia.org](https://www.wikipedia.org) laid out like a map app's default view:
 
-- **Left rail** — plain text, like an about page: the Wikipedia logo (as on article pages), then one paragraph per module — every language as a field of links, the donation ask, the app, the other Wikimedia projects, the footer. No headings; what were buttons are [bracketed] links.
+- **Left rail** — plain text, like an about page: the Wikipedia logo (as on article pages), then one paragraph per module — half the languages as a field of links (and a link to all), the donation ask, the app, the other Wikimedia projects, the footer. No headings; what were buttons are [bracketed] links.
 - **The map** — every article linked from English Wikipedia's Main Page (saved 10 December 2026), blooming open on load with the Explore animation from [rabbitholes](https://github.com/justinscherer/rabbitholes). The portal's puzzle-globe logo is the card in the middle; each Main Page section (featured article, in the news, did you know, on this day, featured picture, article for improvement) is a card ringed by its links, all in the Explore bloom's blue and grey. The article for improvement's own links are left off.
-- **Search** floats over the map's top-left corner and re-centres the map on an article (`?article=`). A plain Key link in the bottom-left opens a list of the sections; each flies the map there. Zoom in and Zoom out are plain links in the bottom-right. Cards and controls are flat and square (borders, no shadows).
+- **Search** floats over the map's top-left corner and re-centres the map on an article (`?article=`). A plain Key link in the bottom-left opens a list of the sections; each flies the map there. Zoom in · Zoom out are plain links in the bottom-right. Cards and controls are flat and square (borders, no shadows).
 - Tap any node to zoom in and bloom its own links. Drag or scroll to pan; pinch, ctrl + scroll or the buttons to zoom (cards → compact → dots).
 
 Run it: `npm install && npm run dev`, then open <http://localhost:5173/portal-map>. Code: [`src/prototypes/portal-map/`](src/prototypes/portal-map/).

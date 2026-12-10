@@ -967,11 +967,12 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
       </div>
     </div>
 
-    <!-- Zoom: two plain links in a flat box, as on an old map page. -->
+    <!-- Zoom: two plain links side by side in a flat box, as on an old map page. -->
     <div class="pm-controls" role="group" :aria-label="`Zoom: ${zoomLabel}`">
       <button type="button" class="pm-zoom-link" :disabled="zoom >= 0" @click="setZoom(zoom + 1)">
         Zoom in
       </button>
+      <span class="pm-zoom-sep" aria-hidden="true">·</span>
       <button type="button" class="pm-zoom-link" :disabled="zoom <= -2" @click="setZoom(zoom - 1)">
         Zoom out
       </button>
@@ -1518,8 +1519,7 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   bottom: var(--spacing-150);
   z-index: 3;
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
+  align-items: baseline;
   gap: var(--spacing-25);
   padding: var(--spacing-25) var(--spacing-50);
   border: var(--border-width-base) var(--border-style-base) var(--border-color-base);
@@ -1539,6 +1539,10 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   color: var(--color-progressive);
   text-decoration: underline;
   cursor: pointer;
+}
+
+.pm-zoom-sep {
+  color: var(--color-base);
 }
 
 .pm-zoom-link:disabled {

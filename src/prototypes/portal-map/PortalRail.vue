@@ -6,13 +6,10 @@
  * what were buttons as [bracketed] links. (Search floats over the map; the
  * portal's vertical logo is the card in the middle of it.)
  */
-import { ALL_LANGUAGES_URL, MORE_LANGUAGES, TOP_LANGUAGES } from './languages'
+import { ALL_LANGUAGES_URL, RAIL_LANGUAGES as LANGUAGES } from './languages'
 
 const base = import.meta.env.BASE_URL
 const asset = (file: string) => `${base}portal/${file}`
-
-/** Every language, the portal's top ones first. */
-const LANGUAGES = [...TOP_LANGUAGES, ...MORE_LANGUAGES]
 
 const PROJECTS = [
   { name: 'Commons', tagline: 'Free media collection', href: 'https://commons.wikimedia.org/' },
@@ -105,7 +102,7 @@ const PROJECTS = [
       >.
       <a class="rail__bracket" href="https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use"
         >Terms of Use</a
-      >
+      >{{ ' ' }}
       <a class="rail__bracket" href="https://foundation.wikimedia.org/wiki/Policy:Privacy_policy"
         >Privacy Policy</a
       >

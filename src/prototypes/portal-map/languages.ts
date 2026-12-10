@@ -72,3 +72,32 @@ export const MORE_LANGUAGES: PortalLanguage[] = [
 
 /** Every Wikipedia, at the end of "More languages". */
 export const ALL_LANGUAGES_URL = 'https://meta.wikimedia.org/wiki/List_of_Wikipedias'
+
+/**
+ * The rail's languages: half of them — the portal's top ones, then the
+ * largest of the rest. "All languages" links to every Wikipedia.
+ */
+const SHOWN_MORE = new Set([
+  'ar',
+  'ca',
+  'cs',
+  'fa',
+  'fi',
+  'he',
+  'hu',
+  'id',
+  'ko',
+  'nl',
+  'no',
+  'pl',
+  'pt',
+  'ro',
+  'sv',
+  'tr',
+  'uk',
+  'vi',
+])
+export const RAIL_LANGUAGES: PortalLanguage[] = [
+  ...TOP_LANGUAGES,
+  ...MORE_LANGUAGES.filter((l) => SHOWN_MORE.has(l.code)),
+]
