@@ -660,12 +660,16 @@ function bloomFrom(d: Drawn) {
   return {
     '--from-x': `${p ? p.x - d.x : 0}px`,
     '--from-y': `${p ? p.y - d.y : 0}px`,
+    '--node-delay': `${d.node.delay}ms`,
     animationDelay: `${d.node.delay}ms`,
   }
 }
 
-/** A section card fades in as its line from the centre arrives. */
-const cardDelay = (n: GNode) => (n.eyebrow && n.parent ? `${n.delay + 450}ms` : '0ms')
+/** A section card fades in as its line from the centre arrives (its labels once it has). */
+function cardDelay(n: GNode) {
+  const delay = n.eyebrow && n.parent ? `${n.delay + 450}ms` : '0ms'
+  return { '--node-delay': delay, animationDelay: delay }
+}
 
 /** First sentence with the article's title in bold, as Explore shows it. */
 function sentenceParts(node: GNode): { text: string; bold: boolean }[] {
@@ -825,7 +829,7 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
           role="button"
           tabindex="0"
           :aria-label="card.node.title"
-          :style="{ animationDelay: cardDelay(card.node) }"
+          :style="cardDelay(card.node)"
           @click="open(card.node)"
           @keydown.enter.self="open(card.node)"
         >
@@ -911,6 +915,9 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   /* One link's bloom: its node gliding out and its line drawing, together. */
   --bloom-duration: 1600ms;
   --bloom-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  /* A section card's fade-in, and then any label's once its node has stopped. */
+  --card-fade-duration: 700ms;
+  --label-fade-duration: 600ms;
   position: relative;
   flex: 1;
   min-width: 0;
@@ -1030,7 +1037,7 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   background-color: var(--background-color-base);
   box-shadow: var(--box-shadow-drop-medium);
   cursor: pointer;
-  animation: pm-fadein 0.7s var(--bloom-ease) both;
+  animation: pm-fadein var(--card-fade-duration) var(--bloom-ease) both;
 }
 
 .pm-card:focus-visible {
@@ -1246,7 +1253,48 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   }
 }
 
+/*
+ * Labels fade in only once their node has stopped: a link's caption after
+ * its bloom, a section card's titles after the card has faded in. Fading
+ * `filter: opacity()` leaves each zoom level's own `opacity` rules alone.
+ */
+.pm-node--ready .pm-caption {
+  animation: pm-label-in var(--label-fade-duration) ease
+    calc(var(--node-delay) + var(--bloom-duration)) both;
+}
+
+.pm-node--ready .pm-node-noimg {
+  animation: pm-text-in var(--label-fade-duration) ease
+    calc(var(--node-delay) + var(--bloom-duration)) both;
+}
+
+.pm-card--hub .pm-card-thumb-label,
+.pm-card--hub .pm-card-dot-label {
+  animation: pm-label-in var(--label-fade-duration) ease
+    calc(var(--node-delay) + var(--card-fade-duration)) both;
+}
+
+@keyframes pm-label-in {
+  from {
+    filter: opacity(0);
+  }
+  to {
+    filter: opacity(1);
+  }
+}
+
+/* A tile without an image: its title is its label; the tile itself blooms. */
+@keyframes pm-text-in {
+  from {
+    color: transparent;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .pm-node--ready .pm-caption,
+  .pm-node--ready .pm-node-noimg,
+  .pm-card--hub .pm-card-thumb-label,
+  .pm-card--hub .pm-card-dot-label,
   .pm-node--ready,
   .pm-edge--grow,
   .pm-edge--faint {
