@@ -918,20 +918,22 @@ const lines = computed<Line[]>(() => {
   return out
 })
 
-/* ── Calm motion: hover growth and a gentle drift, never into a neighbour ── */
+/* ── Calm motion: a heartbeat wave and hover growth, never into a neighbour ── */
 
 /** Hovered nodes grow by up to this much (less when they're close to a neighbour). */
 const HOVER_GROWTH = 0.06
-/** The furthest a drifting node strays from its place, in px. */
-const DRIFT_MAX = 4
-/** Each drift wave takes this long, give or take, so the motion is slow. */
-const DRIFT_PERIOD_MS = 11000
+/** The furthest a beat pushes a node from its place, in px (less when crowded). */
+const PULSE_MAX = 8
+/** One heartbeat — lub, dub, rest — at a calm resting pace. */
+const BEAT_MS = 1500
+/** How fast each beat ripples out across the map, in px per ms. */
+const WAVE_SPEED = 0.45
 
 /**
  * Each node's share of the space round it, at the current zoom: half the
  * distance to its nearest neighbour, less 1px. Neighbours split every gap,
  * so as long as each node keeps its movement inside its share, two can
- * never touch. A node's drift and its hover growth each get half its share.
+ * never touch. A node's pulse and its hover growth together stay inside it.
  */
 const shares = computed(() => {
   const rects = [...layouts.value[-zoom.value].rects.entries()]
@@ -949,88 +951,98 @@ const shares = computed(() => {
   return out
 })
 
-/** How much a node grows when hovered, so its edge moves at most half its share. */
+/**
+ * How much a node grows when hovered: up to HOVER_GROWTH, but only into the
+ * part of its share its pulse isn't using right now (a hovered node's pulse
+ * dies away, so it grows as that space frees up).
+ */
 function hoverScale(id: string): number {
   const r = layouts.value[-zoom.value].rects.get(id)
   if (!r) return 1
   const half = Math.max(r.w, r.h) / 2
-  const grow = Math.min(HOVER_GROWTH * half, (shares.value.get(id) ?? 0) / 2)
+  const off = drift.value.get(id)
+  const free = (shares.value.get(id) ?? 0) - (off ? Math.hypot(off.x, off.y) : 0)
+  const grow = Math.max(0, Math.min(HOVER_GROWTH * half, free))
   return 1 + grow / half
 }
 
 const hovered = ref<string | null>(null)
+/** When each node was last un-hovered: it shrinks back before it pulses again. */
+const unhoveredAt = new Map<string, number>()
+/** Longer than the hover scale transition (350ms in the CSS). */
+const SHRINK_MS = 400
+
 function onHover(node: GNode, on: boolean) {
   if (on) {
     hovered.value = node.id
     prefetch(node)
-  } else if (hovered.value === node.id) hovered.value = null
+  } else if (hovered.value === node.id) {
+    hovered.value = null
+    unhoveredAt.set(node.id, performance.now())
+  }
 }
 
 /** The reader's trail stays still: the centre and every article they've opened. */
 const stillIds = computed(() => new Set([centreId, ...focused.value.map(nodeId)]))
 
-/** Nodes that drift: settled thumbnails and section cards, off the trail. */
+/** Nodes that pulse: settled thumbnails and section cards, off the trail. */
 function drifts(n: GNode): boolean {
   if (stillIds.value.has(n.id)) return false
   return n.kind === 'thumb' ? n.bloomed : !!n.eyebrow && !n.arriving
 }
 
-/** A node's own slow, uneven sway: two waves per axis, its phases from its id. */
-function swayParams(id: string): number[] {
-  let h = 2166136261
-  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619)
-  const random = seededRandom(h)
-  return Array.from({ length: 8 }, () => random())
+/** A soft bump centred at `c` (width `w`) on a 0–1 cycle, wrapping round. */
+function bump(phase: number, c: number, w: number): number {
+  let d = Math.abs(phase - c)
+  d = Math.min(d, 1 - d)
+  return Math.exp(-((d / w) ** 2))
 }
-const sways = new Map<string, number[]>()
 
-/** Each drifting node's offset from its place right now. */
+/** A heartbeat over one cycle: a strong beat (lub), a softer one (dub), then rest. */
+function heartbeat(phase: number): number {
+  return bump(phase, 0, 0.05) + 0.55 * bump(phase, 0.2, 0.055)
+}
+
+/**
+ * Each pulsing node's offset from its place right now. A heartbeat starts
+ * from the article the reader last opened (the centre, before they open
+ * any) and ripples outward; as it passes, each node is pushed away from the
+ * source and settles back — lub, dub, rest.
+ */
 const drift = shallowRef(new Map<string, Point>())
-/** 0–1: drift fades out while the view zooms, and in again after. */
+/** 0–1: the pulse fades out while the view zooms or is dragged, and in again after. */
 let envelope = 0
+/** 0–1 per node: a node's own pulse fades out while it's hovered, and in again after. */
+const nodeEnvelope = new Map<string, number>()
 let driftRaf = 0
-let lastDrift = 0
 
 function driftFrame(now: number) {
   driftRaf = requestAnimationFrame(driftFrame)
-  if (now - lastDrift < 33) return // ~30 fps is plenty for something this slow
-  lastDrift = now
-  envelope += ((zooming || dragging.value ? 0 : 1) - envelope) * 0.05
-  const t = (now / DRIFT_PERIOD_MS) * 2 * Math.PI
-  const prev = drift.value
+  envelope += ((zooming || dragging.value ? 0 : 1) - envelope) * 0.04
+  const layout = layouts.value[-zoom.value]
+  const lastFocus = focused.value[focused.value.length - 1]
+  const source = (lastFocus && layout.points.get(nodeId(lastFocus))) || { x: 0, y: 0 }
   const next = new Map<string, Point>()
   for (const n of nodes.value) {
-    const cap = Math.min(DRIFT_MAX, (shares.value.get(n.id) ?? 0) / 2)
-    const was = prev.get(n.id)
-    let tx = 0
-    let ty = 0
-    if (drifts(n) && hovered.value !== n.id && cap > 0) {
-      let p = sways.get(n.id)
-      if (!p) sways.set(n.id, (p = swayParams(n.id)))
-      const a = cap * envelope
-      const f1 = 0.7 + p[0] * 0.6
-      const f2 = 1.3 + p[1] * 0.8
-      tx = a * (0.65 * Math.sin(t * f1 + p[2] * 6.28) + 0.35 * Math.sin(t * f2 + p[3] * 6.28))
-      ty =
-        a *
-        (0.65 * Math.cos(t * f1 * 0.9 + p[4] * 6.28) + 0.35 * Math.sin(t * f2 * 1.1 + p[5] * 6.28))
-      // Inside a circle of radius `a`, not just a square.
-      const m = Math.hypot(tx, ty)
-      if (m > a) {
-        tx *= a / m
-        ty *= a / m
-      }
-    }
-    // Ease toward it (a hovered node settles back rather than stopping dead)…
-    let x = (was?.x ?? 0) + (tx - (was?.x ?? 0)) * 0.12
-    let y = (was?.y ?? 0) + (ty - (was?.y ?? 0)) * 0.12
-    // …but never outside its share, even the moment a neighbour lands close by.
-    const m = Math.hypot(x, y)
-    if (m > cap) {
-      x = m ? (x * cap) / m : 0
-      y = m ? (y * cap) / m : 0
-    }
-    if (Math.abs(x) > 0.01 || Math.abs(y) > 0.01) next.set(n.id, { x, y })
+    const at = layout.points.get(n.id)
+    const share = shares.value.get(n.id) ?? 0
+    const resting = hovered.value === n.id || now - (unhoveredAt.get(n.id) ?? -Infinity) < SHRINK_MS
+    const want = drifts(n) && !resting ? 1 : 0
+    // Fades in gently, but out quickly — hover takes its room straight away.
+    const was = nodeEnvelope.get(n.id) ?? 0
+    const env = was + (want - was) * (want ? 0.05 : 0.35)
+    nodeEnvelope.set(n.id, env)
+    if (!at || env * envelope < 0.002) continue
+    const dx = at.x - source.x
+    const dy = at.y - source.y
+    const dist = Math.hypot(dx, dy)
+    if (dist < 1) continue
+    // Further from the source, later in the beat: a ripple.
+    const phase = ((((now - dist / WAVE_SPEED) / BEAT_MS) % 1) + 1) % 1
+    // Never more than its share, so it can't reach a neighbour doing the same.
+    const a = Math.min(PULSE_MAX, share) * env * envelope * heartbeat(phase)
+    if (a < 0.01) continue
+    next.set(n.id, { x: (dx / dist) * Math.min(a, share), y: (dy / dist) * Math.min(a, share) })
   }
   drift.value = next
 }
