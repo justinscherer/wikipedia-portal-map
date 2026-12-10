@@ -119,8 +119,8 @@ const PROJECTS = [
   position: relative;
   z-index: 2;
   box-sizing: border-box;
-  flex: 0 0 360px;
-  width: 360px;
+  flex: 0 0 288px;
+  width: 288px;
   height: 100%;
   min-height: 0;
   padding: var(--spacing-100);
