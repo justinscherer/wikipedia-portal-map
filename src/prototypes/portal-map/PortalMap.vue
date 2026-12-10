@@ -13,7 +13,7 @@
  * "Read more" opens the article. Drag or scroll to pan; pinch, ctrl + scroll
  * or the buttons step between three zoom levels (cards → compact → dots).
  */
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { CdxIcon } from '@wikimedia/codex'
 import { cdxIconQuotes, cdxIconSearch } from '@wikimedia/codex-icons'
 import type { Icon } from '@wikimedia/codex-icons'
@@ -37,15 +37,22 @@ import {
   type Item,
   type LayoutEvent,
   type Point,
+  type Rect,
   type Zoom,
 } from './layout'
 import { SECTIONS, WELCOME, type MainPageSection } from './mainPage'
 import { rabbitHoleHref } from './rabbitHoles'
-import type { LinkPair } from './wikidata'
+import { fetchItemIds, fetchRelations, pairKey, type Relation } from './wikidata'
 
 const props = defineProps<{
   /** Centre the map on this article instead of the Main Page. */
   article?: string
+  /**
+   * "Links only": keep just the links Wikidata relates to the article they
+   * bloomed from (and what joins them to the centre), each relation written
+   * along its line.
+   */
+  relationsOnly?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -383,13 +390,32 @@ function layoutAt(z: Zoom, hist: History, extraTitles?: Map<string, string>): Gr
     id,
     box: cardBox(z, titleOf(id), id === centreId, measure, !!nodeById.value.get(id)?.eyebrow),
   })
-  const thumb = (id: string): Item => ({ id, box: thumbBox(z, titleOf(id), measure) })
-  const evs: LayoutEvent[] = hist.map((ev) =>
-    ev.type === 'bloom'
-      ? { type: 'bloom', card: ev.card, items: ev.items.map(thumb) }
-      : { type: 'expand', id: ev.id, from: ev.from, box: card(ev.id).box },
+  const thumb = (id: string): Item => {
+    // "Links only": a line long enough for its label to sit in the gap.
+    const label = shownKeep.value ? relationText(id) : undefined
+    return {
+      id,
+      box: thumbBox(z, titleOf(id), measure),
+      room: label ? measureRelation(label) + 16 : undefined,
+    }
+  }
+  // "Links only": lay out just what's kept, with room on each line for its label.
+  const keep = shownKeep.value
+  const has = (id: string) => !keep || keep.has(id)
+  const evs: LayoutEvent[] = hist
+    .filter((ev) => ev.type === 'bloom' || has(ev.id))
+    .map((ev) =>
+      ev.type === 'bloom'
+        ? { type: 'bloom', card: ev.card, items: ev.items.filter(has).map(thumb) }
+        : { type: 'expand', id: ev.id, from: ev.from, box: card(ev.id).box },
+    )
+  return layoutGraph(
+    card(centreId),
+    ringIds.filter(has).map(card),
+    evs,
+    vp.w && vp.h ? vp.w / vp.h : 1.5,
+    { linkRoom: keep ? LINK_ROOM : 0 },
   )
-  return layoutGraph(card(centreId), ringIds.map(card), evs, vp.w && vp.h ? vp.w / vp.h : 1.5)
 }
 
 const layouts = computed(() => ZOOMS.map((z) => layoutAt(z, history.value)))
@@ -418,10 +444,43 @@ const lerp = (a: number, b: number, t: number) => a + (b - a) * t
 
 /** Where a node is drawn right now. */
 function pointOf(id: string): Point | undefined {
+  const p = zoomPointOf(id)
+  // While the graph re-lays itself out ("Links only"), glide from where it was;
+  // a node that's leaving stays put as it fades.
+  if (relayout.t >= 1 || !relayout.from) return p
+  const from = relayout.from.get(id)
+  if (!from) return p
+  if (!p) return from
+  const e = relayoutEase(relayout.t)
+  return { x: lerp(from.x, p.x, e), y: lerp(from.y, p.y, e) }
+}
+
+/** Where a node is drawn at this point of a zoom. */
+function zoomPointOf(id: string): Point | undefined {
   const b = layouts.value[-tween.to].points.get(id)
   if (!b || tween.t >= 1) return b
   const a = layouts.value[-tween.from].points.get(id)
   return a ? { x: lerp(a.x, b.x, tween.t), y: lerp(a.y, b.y, tween.t) } : b
+}
+
+/** A re-layout's glide ("Links only" on or off): drawn positions at its start, and progress. */
+const relayout = reactive<{ from: Map<string, Point> | null; t: number }>({ from: null, t: 1 })
+const RELAYOUT_MS = 800
+const relayoutEase = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2)
+let relayoutRaf = 0
+
+function glideToNewLayout(from: Map<string, Point>) {
+  cancelAnimationFrame(relayoutRaf)
+  if (reducedMotion) return
+  relayout.from = from
+  relayout.t = 0
+  const start = performance.now()
+  const tick = (now: number) => {
+    relayout.t = Math.min(1, (now - start) / RELAYOUT_MS)
+    if (relayout.t < 1) relayoutRaf = requestAnimationFrame(tick)
+    else relayout.from = null
+  }
+  relayoutRaf = requestAnimationFrame(tick)
 }
 
 let zoomRaf = 0
@@ -631,21 +690,145 @@ function goToSection(id: string): boolean {
   return s ? goTo(s.hub) : false
 }
 
-/**
- * Every link on the map as a pair: the article it bloomed from, and it —
- * in the order they joined the map. (For the "Links only" list.)
- */
-const linkPairs = computed<LinkPair[]>(() => {
+defineExpose({ goTo, goToSection, recentre })
+
+/* ── "Links only": Wikidata relations between each link and where it bloomed from ── */
+
+/** Each link's Wikidata relations to the article it bloomed from, by node id. Missing: not known yet. */
+const relationsByNode = shallowRef(new Map<string, Relation[]>())
+
+/** Look up the relations not known yet (Wikidata items, then one query for the lot). */
+async function loadRelations() {
   const byId = nodeById.value
-  const out: LinkPair[] = []
-  for (const n of nodes.value) {
-    const parent = n.parent ? byId.get(n.parent) : undefined
-    if (parent) out.push({ from: parent.title, to: n.title })
+  const pending = nodes.value.filter(
+    (n) => n.parent && byId.has(n.parent) && !relationsByNode.value.has(n.id),
+  )
+  if (!pending.length) return
+  const { signal } = abort
+  const parentTitle = (n: GNode) => byId.get(n.parent!)!.title
+  const ids = await fetchItemIds(
+    pending.flatMap((n) => [parentTitle(n), n.title]),
+    signal,
+  )
+  if (signal.aborted) return
+  const itemPair = new Map<string, [string, string] | null>()
+  for (const n of pending) {
+    const a = ids.get(norm(parentTitle(n)))
+    const b = ids.get(norm(n.title))
+    itemPair.set(n.id, a && b && a !== b ? [a, b] : null)
   }
-  return out
+  const pairs = [...itemPair.values()].filter((p): p is [string, string] => !!p)
+  const rels = await fetchRelations(pairs, signal)
+  if (signal.aborted) return
+  const next = new Map(relationsByNode.value)
+  for (const n of pending) {
+    const p = itemPair.get(n.id)
+    if (p === null)
+      next.set(n.id, []) // no Wikidata item: nothing to relate
+    else if (p && rels.has(pairKey(p[0], p[1]))) next.set(n.id, rels.get(pairKey(p[0], p[1]))!)
+    // else: the query failed — leave it unknown, so it isn't hidden.
+  }
+  relationsByNode.value = next
+}
+
+// Look them up quietly once the map has opened (so "Links only" is ready
+// when pressed), and keep up as more links bloom.
+watch(
+  () => (settled.value || props.relationsOnly ? nodes.value.length : -1),
+  (count) => {
+    if (count >= 0) void loadRelations()
+  },
+  { immediate: true },
+)
+
+/**
+ * With "Links only" on, the nodes kept: links Wikidata relates to where
+ * they bloomed from (or not known yet), the reader's trail, the centre,
+ * and everything joining those to the centre. `null` when it's off.
+ */
+const keptTarget = computed<Set<string> | null>(() => {
+  if (!props.relationsOnly) return null
+  const byId = nodeById.value
+  const keep = new Set<string>([centreId, ...focused.value.map(nodeId)])
+  for (const n of nodes.value) {
+    const rels = relationsByNode.value.get(n.id)
+    if (n.parent && (rels === undefined || rels.length)) keep.add(n.id)
+  }
+  for (const id of [...keep]) {
+    for (let p = byId.get(id)?.parent; p; p = byId.get(p)?.parent) keep.add(p)
+  }
+  return keep
 })
 
-defineExpose({ goTo, goToSection, recentre, linkPairs })
+/** Room on a line with no label, in px, while "Links only" is on. */
+const LINK_ROOM = 24
+
+let relationCtx: CanvasRenderingContext2D | null = null
+const relationWidths = new Map<string, number>()
+/** A relation label's width, in its font (see `.pm-rel`). */
+function measureRelation(text: string): number {
+  let w = relationWidths.get(text)
+  if (w === undefined) {
+    relationCtx ??= document.createElement('canvas').getContext('2d')
+    if (relationCtx) relationCtx.font = 'italic 12px serif'
+    w = (relationCtx?.measureText(text).width ?? text.length * 6) + 6
+    relationWidths.set(text, w)
+  }
+  return w
+}
+
+/**
+ * The kept set the map is showing now (`keptTarget`, applied): switching it
+ * re-lays the graph out, so the change glides — and, turning "Links only"
+ * on or off, the view refits.
+ */
+const shownKeep = shallowRef<Set<string> | null>(null)
+/** Nodes coming back as "Links only" turns off: shown faded for a frame, so they fade in. */
+const fadingIn = shallowRef(new Set<string>())
+
+watch(
+  () => (keptTarget.value ? [...keptTarget.value].sort().join('\n') : null),
+  () => {
+    const next = keptTarget.value
+    const prev = shownKeep.value
+    const from = new Map(placed.value.map((d) => [d.node.id, { x: d.x, y: d.y }]))
+    if (prev) {
+      // Hidden until now, shown from now: start them faded, so they fade in.
+      const back = nodes.value
+        .map((n) => n.id)
+        .filter((id) => !prev.has(id) && (!next || next.has(id)))
+      fadingIn.value = new Set(back)
+      requestAnimationFrame(() => requestAnimationFrame(() => (fadingIn.value = new Set())))
+    }
+    shownKeep.value = next
+    glideToNewLayout(from)
+    if (!prev !== !next) {
+      // Turned on: fit what's kept. Turned off: back to the opening view.
+      // (Never out to bare dots: the links kept need their names.)
+      if (next) {
+        const level = Math.max(fitLevel(), -1) as Zoom
+        const rects = [...layoutAt(level, history.value).rects.values()]
+        const x0 = Math.min(...rects.map((r) => r.x))
+        const x1 = Math.max(...rects.map((r) => r.x + r.w))
+        const y0 = Math.min(...rects.map((r) => r.y))
+        const y1 = Math.max(...rects.map((r) => r.y + r.h))
+        setZoom(level, { x: (x0 + x1) / 2, y: (y0 + y1) / 2 })
+      } else recentre()
+    }
+  },
+)
+
+/** Hidden by "Links only" (or just coming back). */
+const gone = (id: string) =>
+  fadingIn.value.has(id) || (!!shownKeep.value && !shownKeep.value.has(id))
+
+/** A link's relations as words for its line: `undefined` when there are none (or it's off). */
+function relationText(id: string): string | undefined {
+  if (!props.relationsOnly) return undefined
+  const rels = relationsByNode.value.get(id)
+  if (!rels?.length) return undefined
+  return rels.map((r) => (r.reversed ? `← ${r.label}` : r.label)).join(', ')
+}
 
 /* Pointer pan (6px threshold, click after a drag is swallowed) and pinch to step zoom. */
 const pointers = new Map<number, Point>()
@@ -757,6 +940,7 @@ onMounted(() => {
   if (!isMainPage) void bloom(centreId)
 })
 
+onBeforeUnmount(() => cancelAnimationFrame(relayoutRaf))
 onBeforeUnmount(() => {
   abort.abort()
   resizeObserver?.disconnect()
@@ -838,13 +1022,41 @@ interface Line {
   color: string
   /** Draw it out from its first end, starting after this many ms. */
   grow?: number
+  /** Its two nodes. */
+  a: string
+  b: string
+  /** "Links only": the Wikidata relation, written along it. */
+  label?: string
 }
 
 /** Explore's `redrawAllLines` rules. */
 const lines = computed<Line[]>(() => {
   const out: Line[] = []
-  const add = (key: string, a: Drawn, b: Drawn, kind: Line['kind'], color: string, grow?: number) =>
-    out.push({ key, x1: a.x, y1: a.y, x2: b.x, y2: b.y, kind, color, grow })
+  const add = (
+    key: string,
+    a: Drawn,
+    b: Drawn,
+    kind: Line['kind'],
+    color: string,
+    grow?: number,
+    label?: string,
+  ) => {
+    // "Links only": no line to a node that's gone.
+    if (gone(a.node.id) || gone(b.node.id)) return
+    out.push({
+      key,
+      x1: a.x,
+      y1: a.y,
+      x2: b.x,
+      y2: b.y,
+      kind,
+      color,
+      grow,
+      a: a.node.id,
+      b: b.node.id,
+      label,
+    })
+  }
   const connected = (a: GNode, b: GNode) => connections.value.has(edgeKey(a.title, b.title))
   const at = placedById.value
   const cs = cards.value
@@ -855,7 +1067,9 @@ const lines = computed<Line[]>(() => {
   for (const t of thumbs.value) {
     if (!t.node.ready) continue
     const p = t.node.parent ? at.get(t.node.parent) : undefined
-    if (p) add(`b-${t.node.id}`, p, t, 'link', BLUE, t.node.delay)
+    // Drawn out with its node's bloom; a line that comes back later just appears.
+    const grow = t.node.bloomed ? undefined : t.node.delay
+    if (p) add(`b-${t.node.id}`, p, t, 'link', BLUE, grow, relationText(t.node.id))
   }
   // Thumbnail ↔ thumbnail that link to each other on Wikipedia.
   for (let i = 0; i < ts.length; i++)
@@ -872,9 +1086,18 @@ const lines = computed<Line[]>(() => {
     if (!c.node.parent) continue
     const p = at.get(c.node.parent)
     if (!p) continue
-    if (c.node.eyebrow) add(`h-${c.node.id}`, p, c, 'hub', BLUE, c.node.delay)
+    if (c.node.eyebrow)
+      add(
+        `h-${c.node.id}`,
+        p,
+        c,
+        'hub',
+        BLUE,
+        settled.value ? undefined : c.node.delay,
+        relationText(c.node.id),
+      )
     // Already drawn as the thumbnail's line: it just turns dashed, no redraw.
-    else add(`e-${c.node.id}`, p, c, 'explored', BLUE)
+    else add(`e-${c.node.id}`, p, c, 'explored', BLUE, undefined, relationText(c.node.id))
   }
   // Card ↔ card that link to each other.
   for (let i = 0; i < cs.length; i++)
@@ -885,6 +1108,51 @@ const lines = computed<Line[]>(() => {
         cs[j].node.parent !== cs[i].node.id
       )
         add(`c-${cs[i].node.id}-${cs[j].node.id}`, cs[i], cs[j], 'faint', BLUE)
+  return out
+})
+
+/** Where a line leaves the box round its first end, as a fraction of the way along it. */
+function exitAt(px: number, py: number, qx: number, qy: number, r: Rect): number {
+  const dx = qx - px
+  const dy = qy - py
+  let t = 1
+  if (dx > 0) t = Math.min(t, (r.x + r.w - px) / dx)
+  else if (dx < 0) t = Math.min(t, (r.x - px) / dx)
+  if (dy > 0) t = Math.min(t, (r.y + r.h - py) / dy)
+  else if (dy < 0) t = Math.min(t, (r.y - py) / dy)
+  return Math.max(0, t)
+}
+
+/**
+ * "Links only": each relation, written along its line — centred in the gap
+ * between the two nodes (not under either), and turned to read upright.
+ */
+const lineLabels = computed(() => {
+  const layout = layouts.value[-tween.to]
+  const boxAt = (id: string, x: number, y: number): Rect | undefined => {
+    const r = layout.rects.get(id)
+    const p = layout.points.get(id)
+    return r && p ? { x: r.x - p.x + x, y: r.y - p.y + y, w: r.w, h: r.h } : undefined
+  }
+  const out: { key: string; x: number; y: number; angle: number; text: string }[] = []
+  for (const l of lines.value) {
+    if (!l.label) continue
+    const ra = boxAt(l.a, l.x1, l.y1)
+    const rb = boxAt(l.b, l.x2, l.y2)
+    const ta = ra ? exitAt(l.x1, l.y1, l.x2, l.y2, ra) : 0
+    const tb = rb ? 1 - exitAt(l.x2, l.y2, l.x1, l.y1, rb) : 1
+    const t = ta < tb ? (ta + tb) / 2 : 0.5
+    let angle = (Math.atan2(l.y2 - l.y1, l.x2 - l.x1) * 180) / Math.PI
+    if (angle > 90) angle -= 180
+    if (angle < -90) angle += 180
+    out.push({
+      key: l.key,
+      x: l.x1 + (l.x2 - l.x1) * t,
+      y: l.y1 + (l.y2 - l.y1) * t,
+      angle,
+      text: l.label,
+    })
+  }
   return out
 })
 
@@ -933,11 +1201,14 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
           class="pm-node"
           :class="{
             'pm-node--ready': t.node.ready,
+            'pm-node--gone': gone(t.node.id),
             'pm-node--flying': t.node.ready && !t.node.bloomed,
             'pm-node--noimg': t.node.summary !== undefined && !t.node.summary?.thumbnail,
           }"
           :style="bloomFrom(t)"
           :aria-label="`Open ${t.node.title}`"
+          :tabindex="gone(t.node.id) ? -1 : undefined"
+          :aria-hidden="gone(t.node.id) || undefined"
           @click="open(t.node)"
           @pointerenter="prefetch(t.node)"
           @focus="prefetch(t.node)"
@@ -969,6 +1240,7 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
           class="pm-card"
           :class="{
             'pm-card--centre': card.node.id === centreId,
+            'pm-card--gone': gone(card.node.id),
             'pm-card--hub': !!card.node.eyebrow && card.node.id !== centreId,
             'pm-card--explored': !card.node.eyebrow && card.node.id !== centreId,
             'pm-card--logo': isLogo(card.node),
@@ -977,7 +1249,8 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
             'pm-card--blooming': settled && card.node.bloom === 'loading',
           }"
           role="button"
-          tabindex="0"
+          :tabindex="gone(card.node.id) ? -1 : 0"
+          :aria-hidden="gone(card.node.id) || undefined"
           :aria-label="isLogo(card.node) ? 'Wikipedia — show the whole map' : card.node.title"
           :style="cardStyle(card.node)"
           @click="onCardClick(card.node)"
@@ -1048,6 +1321,16 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
           <div class="pm-card-thumb-label">{{ card.node.title }}</div>
           <div class="pm-card-dot-label">{{ card.node.title }}</div>
         </div>
+      </div>
+
+      <!-- "Links only": each Wikidata relation along its line, over the nodes. -->
+      <div
+        v-for="l in lineLabels"
+        :key="`label-${l.key}`"
+        class="pm-rel-anchor"
+        :style="{ left: `${l.x}px`, top: `${l.y}px` }"
+      >
+        <span class="pm-rel" :style="{ rotate: `${l.angle}deg` }">{{ l.text }}</span>
       </div>
     </div>
 
@@ -1193,6 +1476,50 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   background-color: var(--background-color-base);
   cursor: pointer;
   animation: pm-fadein var(--card-fade-duration) var(--bloom-ease) both;
+}
+
+/* "Links only": nodes with no Wikidata relation fade and shrink away in place. */
+.pm-node--gone,
+.pm-card--gone {
+  filter: opacity(0);
+  scale: 0.6;
+  pointer-events: none;
+}
+
+.pm-card {
+  transition:
+    filter 450ms ease,
+    scale 450ms ease;
+}
+
+/* A relation, written along its line in the gap between its nodes. */
+.pm-rel-anchor {
+  position: absolute;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.pm-rel {
+  position: absolute;
+  top: 0;
+  left: 0;
+  translate: -50% -50%;
+  padding: 0 3px;
+  background-color: var(--background-color-base);
+  font-family: var(--font-family-serif);
+  font-size: 12px;
+  font-style: italic;
+  line-height: 15px;
+  color: var(--color-base);
+  white-space: nowrap;
+  animation: pm-rel-in 450ms ease both;
+}
+
+@keyframes pm-rel-in {
+  from {
+    opacity: 0;
+  }
 }
 
 .pm-card:focus-visible {
@@ -1460,7 +1787,9 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
 .pm-node {
   transition:
     border-color 400ms ease,
-    background-color 400ms ease;
+    background-color 400ms ease,
+    filter 450ms ease,
+    scale 450ms ease;
 }
 
 .pm-node img,

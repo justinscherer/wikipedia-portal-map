@@ -102,6 +102,8 @@ const overlaps = (a: Rect, b: Rect, pad: number) =>
 export interface Item {
   id: string
   box: Box
+  /** Extra space, in px, between it and the card it blooms from (e.g. for a label on the line). */
+  room?: number
 }
 
 /** What happened in the graph, in order: replaying it gives every node a place. */
@@ -153,6 +155,8 @@ export function layoutGraph(
   ring: Item[],
   events: LayoutEvent[],
   aspect: number,
+  /** `linkRoom`: extra space, in px, between a card and the links it blooms (for labels on the lines). */
+  { linkRoom = 0 }: { linkRoom?: number } = {},
 ): GraphLayout {
   const a = Math.min(1.7, Math.max(0.6, aspect))
   const ax = Math.sqrt(a)
@@ -232,7 +236,12 @@ export function layoutGraph(
       // The point sits `top` above the box's top edge; the box centre is below that.
       const centreBelowPoint = it.box.top + bh
       const spotAt = (t: number, out: number): Point => {
-        const r = edgeDistance(cr.w / 2, cr.h / 2, t) + edgeDistance(bw, bh, t) + GAP + out
+        const r =
+          edgeDistance(cr.w / 2, cr.h / 2, t) +
+          edgeDistance(bw, bh, t) +
+          GAP +
+          (it.room ?? linkRoom) +
+          out
         return { x: cx + r * Math.cos(t), y: cy + r * Math.sin(t) - centreBelowPoint }
       }
       for (let k = 0; k < 80; k++) {

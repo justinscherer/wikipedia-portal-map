@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * The map's key, floating in its bottom-left corner: a plain Key link
- * (and beside it "Links only", which swaps the map for a list)
+ * (and beside it "Links only", which keeps just the links Wikidata relates)
  * that opens a flat box listing today's Main Page sections as links;
  * choosing one flies the map there.
  */
@@ -10,14 +10,14 @@ import { ref } from 'vue'
 import { MAIN_PAGE_DATE, SECTIONS } from './mainPage'
 
 const props = defineProps<{
-  /** The "Links only" list is showing instead of the map. */
+  /** "Links only" is on: the map shows just the links Wikidata relates. */
   linksOnly?: boolean
 }>()
 
 const emit = defineEmits<{
   /** Fly to a Main Page section. */
   section: [id: string]
-  /** Switch between the map and the "Links only" list. */
+  /** Turn "Links only" on or off. */
   links: []
 }>()
 
@@ -55,7 +55,7 @@ const count = (n: number) => `${n} ${n === 1 ? 'article' : 'articles'}`
         :aria-pressed="!!props.linksOnly"
         @click="emit('links')"
       >
-        {{ props.linksOnly ? 'Show map' : 'Links only' }}
+        {{ props.linksOnly ? 'Show all' : 'Links only' }}
       </button>
     </div>
   </div>

@@ -1,5 +1,5 @@
 /**
- * How Wikidata relates two Wikipedia articles, for the "Links only" list:
+ * How Wikidata relates two Wikipedia articles, for "Links only":
  * each article's Wikidata item (from English Wikipedia's page props), then
  * one Wikidata Query Service request for the properties that link each
  * pair of items, in either direction, then those properties' English names
@@ -8,12 +8,6 @@
  */
 import { wikimediaApiFetchHeaders } from '@/config'
 import { norm } from './exploreApi'
-
-/** A link on the map: the article it bloomed from, and it. */
-export interface LinkPair {
-  from: string
-  to: string
-}
 
 /** A property that links two items; `reversed` when it's the second item's statement about the first. */
 export interface Relation {
@@ -158,7 +152,13 @@ export async function fetchRelations(
       relations.set(key, list)
     }
   }
-  return new Map(pairs.map(([a, b]) => [pairKey(a, b), relations.get(pairKey(a, b)) ?? []]))
+  // Only pairs with an answer: one whose query failed stays unknown (not "none").
+  const out = new Map<string, Relation[]>()
+  for (const [a, b] of pairs) {
+    const known = relations.get(pairKey(a, b))
+    if (known) out.set(pairKey(a, b), known)
+  }
+  return out
 }
 
 export { pairKey }
