@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * The map's key, floating in its bottom-left corner: a plain [Key] link
+ * The map's key, floating in its bottom-left corner: a plain Key link
  * that opens a flat box listing today's Main Page sections as links;
  * choosing one flies the map there.
  */
@@ -107,14 +107,6 @@ const count = (n: number) => `${n} ${n === 1 ? 'article' : 'articles'}`
 
 .legend__toggle {
   padding: var(--spacing-25) var(--spacing-50);
-}
-
-.legend__toggle::before {
-  content: '[';
-}
-
-.legend__toggle::after {
-  content: ']';
 }
 
 .legend__link:focus-visible,

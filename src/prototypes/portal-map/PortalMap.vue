@@ -15,14 +15,8 @@
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { CdxButton, CdxIcon } from '@wikimedia/codex'
-import {
-  cdxIconAdd,
-  cdxIconQuotes,
-  cdxIconSearch,
-  cdxIconSubtract,
-  cdxIconZoomOut,
-} from '@wikimedia/codex-icons'
+import { CdxIcon } from '@wikimedia/codex'
+import { cdxIconQuotes, cdxIconSearch } from '@wikimedia/codex-icons'
 import type { Icon } from '@wikimedia/codex-icons'
 
 import { preservedQueryFromLocationQuery } from '@/appearance'
@@ -973,34 +967,14 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
       </div>
     </div>
 
-    <div class="pm-controls">
-      <CdxButton
-        class="pm-recentre"
-        weight="quiet"
-        aria-label="Show the whole map"
-        title="Show the whole map"
-        @click="recentre"
-      >
-        <CdxIcon :icon="cdxIconZoomOut" />
-      </CdxButton>
-      <div class="pm-zoom-ctrl" role="group" :aria-label="`Zoom: ${zoomLabel}`">
-        <CdxButton
-          weight="quiet"
-          aria-label="Zoom in"
-          :disabled="zoom >= 0"
-          @click="setZoom(zoom + 1)"
-        >
-          <CdxIcon :icon="cdxIconAdd" />
-        </CdxButton>
-        <CdxButton
-          weight="quiet"
-          aria-label="Zoom out"
-          :disabled="zoom <= -2"
-          @click="setZoom(zoom - 1)"
-        >
-          <CdxIcon :icon="cdxIconSubtract" />
-        </CdxButton>
-      </div>
+    <!-- Zoom: two plain links in a flat box, as on an old map page. -->
+    <div class="pm-controls" role="group" :aria-label="`Zoom: ${zoomLabel}`">
+      <button type="button" class="pm-zoom-link" :disabled="zoom >= 0" @click="setZoom(zoom + 1)">
+        Zoom in
+      </button>
+      <button type="button" class="pm-zoom-link" :disabled="zoom <= -2" @click="setZoom(zoom - 1)">
+        Zoom out
+      </button>
     </div>
   </div>
 </template>
@@ -1540,35 +1514,42 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
 /* ── Map controls (bottom right, as on a map) ── */
 .pm-controls {
   position: absolute;
-  right: 16px;
-  bottom: 24px;
+  right: var(--spacing-100);
+  bottom: var(--spacing-150);
   z-index: 3;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  cursor: default;
-}
-
-.pm-recentre,
-.pm-zoom-ctrl {
+  align-items: flex-start;
+  gap: var(--spacing-25);
+  padding: var(--spacing-25) var(--spacing-50);
   border: var(--border-width-base) var(--border-style-base) var(--border-color-base);
   border-radius: 0;
   background-color: var(--background-color-base);
+  font-family: var(--font-family-serif);
+  font-size: var(--font-size-small);
+  line-height: var(--line-height-small);
+  cursor: default;
 }
 
-.pm-recentre {
-  border-radius: 0;
+.pm-zoom-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--color-progressive);
+  text-decoration: underline;
+  cursor: pointer;
 }
 
-.pm-zoom-ctrl {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
+.pm-zoom-link:disabled {
+  color: var(--color-disabled);
+  text-decoration: none;
+  cursor: default;
 }
 
-.pm-zoom-ctrl :deep(.cdx-button) {
-  border-radius: 0;
+.pm-zoom-link:focus-visible {
+  outline: var(--border-width-thick) var(--border-style-base)
+    var(--outline-color-progressive--focus);
 }
 
 /* ── Zoom level looks ── */

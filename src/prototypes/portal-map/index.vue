@@ -77,7 +77,6 @@ async function onSection(id: string) {
         <Search
           class="portal__search-box"
           placeholder="Search Wikipedia"
-          use-button
           @select="onSearch"
           @submit="onSubmit"
         />

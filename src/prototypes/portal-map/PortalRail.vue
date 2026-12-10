@@ -126,6 +126,7 @@ const PROJECTS = [
   padding: var(--spacing-100);
   overflow-y: auto;
   overscroll-behavior: contain;
+  border-right: var(--border-width-base) var(--border-style-base) var(--border-color-base);
   background-color: var(--background-color-base);
   font-family: var(--font-family-serif);
   font-size: var(--font-size-medium);
