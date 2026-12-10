@@ -14,13 +14,10 @@
  * or the buttons step between three zoom levels (cards → compact → dots).
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
 import { CdxIcon } from '@wikimedia/codex'
 import { cdxIconQuotes, cdxIconSearch } from '@wikimedia/codex-icons'
 import type { Icon } from '@wikimedia/codex-icons'
 
-import { preservedQueryFromLocationQuery } from '@/appearance'
-import { ARTICLE_TEMPLATE_PATH } from '@/composables/webTemplatePaths'
 import {
   edgeKey,
   fetchArticleIntroLinks,
@@ -54,8 +51,14 @@ const emit = defineEmits<{
   loading: [loading: boolean]
 }>()
 
-const router = useRouter()
-const route = useRoute()
+/**
+ * "Read more" opens the article in the rabbit holes prototype, with its
+ * trail on and holding what the reader explored here. Override with
+ * VITE_RABBITHOLES_URL (e.g. a local rabbitholes dev server).
+ */
+const RABBITHOLES_URL =
+  (import.meta.env.VITE_RABBITHOLES_URL as string | undefined) ??
+  'https://justinscherer.github.io/rabbitholes/rabbit-hole-path'
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
 /* ── Graph data ─────────────────────────────────────────────── */
@@ -490,17 +493,37 @@ function panTo(p: Point) {
 function open(node: GNode) {
   if (swallowClick()) return
   viewMoved = false
+  noteFocus(node)
   expand(node)
   const target = layouts.value[0].points.get(node.id)
   if (target) setZoom(0, target)
   void bloom(node.id)
 }
 
+/**
+ * The articles the reader has focused on (opened) here, in the order they
+ * first did: the rabbit hole "Read more" takes with it. A search's map
+ * starts with the article searched for.
+ */
+const focused = ref<string[]>(isMainPage ? [] : [centreTitle])
+
+function noteFocus(node: GNode) {
+  if (isLogo(node) || focused.value.includes(node.title)) return
+  focused.value = [...focused.value, node.title]
+}
+
+/**
+ * The rabbit holes page for `title`, its trail: what was focused, ending at
+ * `title` — up to it, if it was focused itself, else with it added last.
+ */
 function articleHref(title: string): string {
-  return router.resolve({
-    path: ARTICLE_TEMPLATE_PATH,
-    query: { ...preservedQueryFromLocationQuery(route.query), title },
-  }).href
+  const at = focused.value.indexOf(title)
+  const trail = at >= 0 ? focused.value.slice(0, at + 1) : [...focused.value, title]
+  const params = new URLSearchParams({
+    article: title.replace(/ /g, '_'),
+    trail: trail.map((t) => t.replace(/ /g, '_')).join('|'),
+  })
+  return `${RABBITHOLES_URL}?${params}`
 }
 
 /** The reader has panned or zoomed since opening a node: leave the view alone. */
@@ -555,7 +578,7 @@ function onCardClick(node: GNode) {
 /** "Read more": open the article. */
 function onRead(node: GNode) {
   if (swallowClick()) return
-  void router.push(articleHref(node.title))
+  window.location.assign(articleHref(node.title))
 }
 
 /** The zoom level at which the whole map fits, and the view centred on the middle card. */
