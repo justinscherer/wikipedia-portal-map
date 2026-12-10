@@ -4,7 +4,8 @@
  * it, then what www.wikipedia.org has besides search, written out like an
  * about page — one paragraph per module (languages, the app, a donation
  * ask, other projects, the footer), no headings, links inline, and
- * what were buttons as [bracketed] links. (Search floats over the map; the
+ * what were buttons as [bracketed] links. Each paragraph's call to action
+ * is bold. (Search floats over the map; the
  * portal's vertical logo is the card in the middle of it.)
  */
 import { ALL_LANGUAGES_URL, RAIL_LANGUAGES as LANGUAGES } from './languages'
@@ -59,7 +60,7 @@ const PROJECTS = [
     </a>
 
     <p>
-      Read Wikipedia in your language:
+      <strong>Read Wikipedia in your language:</strong>{{ ' ' }}
       <!-- Each dot stays on the line of the link before it. -->
       <template v-for="(l, i) in LANGUAGES" :key="l.code">
         <a :href="`https://${l.code}.wikipedia.org/`" :lang="l.code" :title="l.english">{{
@@ -71,12 +72,15 @@ const PROJECTS = [
     </p>
 
     <p>
-      Download Wikipedia for
-      <a class="rail__bracket" href="https://play.google.com/store/apps/details?id=org.wikipedia"
-        >Android</a
+      <strong
+        >Download Wikipedia for
+        <a class="rail__bracket" href="https://play.google.com/store/apps/details?id=org.wikipedia"
+          >Android</a
+        >
+        or
+        <a class="rail__bracket" href="https://apps.apple.com/app/apple-store/id324715238">iOS</a
+        >.</strong
       >
-      or
-      <a class="rail__bracket" href="https://apps.apple.com/app/apple-store/id324715238">iOS</a>.
       Save your favorite articles to read offline, sync your reading lists across devices and
       customize your reading experience.
     </p>
@@ -84,8 +88,11 @@ const PROJECTS = [
     <p>
       Wikipedia is hosted by the
       <a href="https://wikimediafoundation.org/">Wikimedia Foundation</a>, a non-profit organization
-      that also hosts a range of other projects. You can support our work with a donation.
-      <a class="rail__bracket" href="https://donate.wikimedia.org/">Donate now</a>
+      that also hosts a range of other projects.
+      <strong
+        >You can support our work with a donation.
+        <a class="rail__bracket" href="https://donate.wikimedia.org/">Donate now</a></strong
+      >
     </p>
 
     <p>
