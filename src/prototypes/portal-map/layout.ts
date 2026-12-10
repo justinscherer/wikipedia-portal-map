@@ -20,7 +20,7 @@ export interface Point {
   y: number
 }
 
-interface Rect {
+export interface Rect {
   x: number
   y: number
   w: number
@@ -113,18 +113,38 @@ export type LayoutEvent =
 
 export interface GraphLayout {
   points: Map<string, Point>
+  /** What each node takes up, around its point. */
+  rects: Map<string, Rect>
   /** Half the width and height it needs around (0, 0). */
   extent: Point
 }
 
 const GAP = 10
 
+/** Angles tried round a card when a link's own spot is taken. */
+const ANGLES = 48
+/** How much further out each try round a card goes. */
+const RING_STEP = 12
+
+/** From a box's centre, how far its edge is in direction `t`. */
+function edgeDistance(halfW: number, halfH: number, t: number): number {
+  const c = Math.abs(Math.cos(t))
+  const s = Math.abs(Math.sin(t))
+  return Math.min(c > 1e-6 ? halfW / c : Infinity, s > 1e-6 ? halfH / s : Infinity)
+}
+
 /**
  * Lay the graph out at one zoom level. The centre card sits at (0, 0) and the
- * ring cards (the Main Page's sections) ring it; then each event is replayed in the order it happened.
- * A bloom rings its card — the centre's all the way round, outside everything
- * placed so far; any other card's fans out on the side facing away from the
- * centre. An opened thumbnail becomes a card at the nearest free spot past it.
+ * ring cards (the Main Page's sections) ring it; then each event is replayed
+ * in the order it happened.
+ *
+ * A bloom packs its links as close round its card as they fit: each just
+ * off the card's edge in its own direction, or, if that's taken, at the
+ * nearest free angle, then a little further out — so a bloom stays dense
+ * and in view instead of spilling out past what's already there. A Main
+ * Page section's links lean away from the centre; an opened card's go all
+ * the way round it. (The Main Page centre's own links ring everything.)
+ * An opened thumbnail becomes a card at the nearest free spot past it.
  * Nothing placed ever moves when something later is added, and nothing
  * overlaps (labels included).
  */
@@ -139,11 +159,18 @@ export function layoutGraph(
   const ay = 1 / ax
   const points = new Map<string, Point>()
   const rects = new Map<string, Rect>()
+  /** `rects` as a list for the overlap checks, rebuilt only after a change. */
+  let rectList: Rect[] | null = null
   const put = (id: string, p: Point, box: Box) => {
     points.set(id, p)
     rects.set(id, rectAt(p, box))
+    rectList = null
   }
-  const free = (r: Rect) => ![...rects.values()].some((o) => overlaps(r, o, GAP))
+  const free = (r: Rect) => {
+    rectList ??= [...rects.values()]
+    for (const o of rectList) if (overlaps(r, o, GAP)) return false
+    return true
+  }
   /** Distance of a rect's furthest corner from `c`, measured on the ellipse. */
   const reach = (c: Point, r: Rect) =>
     Math.max(
@@ -186,8 +213,44 @@ export function layoutGraph(
     })
   }
 
+  /**
+   * Links packed round a card. `prefer(i)` is the direction link `i` would
+   * like; it takes the free spot nearest the card's edge, trying angles
+   * further from its own (up to `lean` at first, wider each step out) before
+   * going further out.
+   */
+  const hug = (cardId: string, items: Item[], prefer: (i: number) => number, lean: number) => {
+    const cr = rects.get(cardId)
+    if (!cr) return
+    const cx = cr.x + cr.w / 2
+    const cy = cr.y + cr.h / 2
+    const angleStep = (2 * Math.PI) / ANGLES
+    items.forEach((it, i) => {
+      const pref = prefer(i)
+      const bw = it.box.w / 2
+      const bh = it.box.h / 2
+      // The point sits `top` above the box's top edge; the box centre is below that.
+      const centreBelowPoint = it.box.top + bh
+      const spotAt = (t: number, out: number): Point => {
+        const r = edgeDistance(cr.w / 2, cr.h / 2, t) + edgeDistance(bw, bh, t) + GAP + out
+        return { x: cx + r * Math.cos(t), y: cy + r * Math.sin(t) - centreBelowPoint }
+      }
+      for (let k = 0; k < 80; k++) {
+        const maxDev = Math.min(Math.PI, lean + (k * Math.PI) / 8)
+        for (let j = 0; j <= ANGLES; j++) {
+          const dev = Math.ceil(j / 2) * angleStep
+          if (dev > maxDev) break
+          const p = spotAt(pref + (j % 2 ? dev : -dev), k * RING_STEP)
+          if (free(rectAt(p, it.box))) return put(it.id, p, it.box)
+        }
+      }
+      put(it.id, spotAt(pref, 80 * RING_STEP), it.box)
+    })
+  }
+
   const origin = { x: 0, y: 0 }
   put(centre.id, origin, centre.box)
+  const ringIds = new Set(ring.map((it) => it.id))
   // The first section starts on the left.
   placeRing(origin, ring, Math.PI, 2 * Math.PI, reach(origin, rects.get(centre.id)!))
 
@@ -195,19 +258,27 @@ export function layoutGraph(
     if (ev.type === 'bloom') {
       const c = points.get(ev.card)
       if (!c) continue
-      if (ev.card === centre.id) {
-        // Around the centre: outside everything, starting at the top.
+      const n = ev.items.length
+      if (ev.card === centre.id && ring.length) {
+        // The Main Page centre's own links: outside everything, from the top.
         const inner = Math.max(...[...rects.values()].map((r) => reach(origin, r)))
         placeRing(c, ev.items, -Math.PI / 2, 2 * Math.PI, inner)
-      } else {
+      } else if (ringIds.has(ev.card)) {
+        // A Main Page section's links lean away from the centre.
         const away = Math.atan2(c.y, c.x)
         const span = (4 * Math.PI) / 3
-        placeRing(c, ev.items, away - span / 2, span, reach(c, rects.get(ev.card)!))
+        hug(ev.card, ev.items, (i) => away - span / 2 + ((i + 0.5) * span) / n, Math.PI / 4)
+      } else {
+        // An opened card's (or a search's) links: all the way round it,
+        // starting with the side facing away from the centre.
+        const start = ev.card === centre.id ? -Math.PI / 2 : Math.atan2(c.y, c.x)
+        hug(ev.card, ev.items, (i) => start + (i * 2 * Math.PI) / n, Math.PI / 6)
       }
     } else {
       const at = points.get(ev.id)
       if (!at) continue
       rects.delete(ev.id)
+      rectList = null
       const parent = points.get(ev.from) ?? origin
       const dist = Math.hypot(at.x - parent.x, at.y - parent.y) || 1
       const dir = { x: (at.x - parent.x) / dist, y: (at.y - parent.y) / dist }
@@ -233,5 +304,5 @@ export function layoutGraph(
     x = Math.max(x, Math.abs(r.x), Math.abs(r.x + r.w))
     y = Math.max(y, Math.abs(r.y), Math.abs(r.y + r.h))
   }
-  return { points, extent: { x, y } }
+  return { points, rects, extent: { x, y } }
 }

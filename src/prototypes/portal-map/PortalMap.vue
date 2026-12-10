@@ -302,6 +302,10 @@ async function bloom(id: string) {
     })
     nodes.value.push(...fresh)
     history.value.push({ type: 'bloom', card: id, items: fresh.map((n) => n.id) })
+    frameBloom(
+      id,
+      fresh.map((n) => n.id),
+    )
 
     // Which of the new thumbnails link to each other and to what's already on the map.
     const titles = [...new Set([...fresh.map((n) => n.title), ...nodes.value.map((n) => n.title)])]
@@ -424,6 +428,9 @@ function pointOf(id: string): Point | undefined {
 }
 
 let zoomRaf = 0
+/** A zoom is tweening; `afterZoom` runs when it's done. */
+let zooming = false
+let afterZoom: (() => void) | null = null
 /** Step to a zoom level; `target` is where to look in the new layout (default: keep the view). */
 function setZoom(level: number, target?: Point) {
   const next = Math.max(-2, Math.min(0, level)) as Zoom
@@ -440,6 +447,7 @@ function setZoom(level: number, target?: Point) {
   const focusTo = target ?? { x: focus.x * ratio, y: focus.y * ratio }
   const duration = reducedMotion ? 0 : 620
   morphing.value = !reducedMotion
+  zooming = true
   const apply = (t: number) => {
     tween.t = t
     focus.x = lerp(focusFrom.x, focusTo.x, t)
@@ -454,6 +462,10 @@ function setZoom(level: number, target?: Point) {
       apply(1)
       tween.from = next
       morphing.value = false
+      zooming = false
+      const then = afterZoom
+      afterZoom = null
+      then?.()
     }
     if (!duration) return finish()
     const start = performance.now()
@@ -477,6 +489,7 @@ function panTo(p: Point) {
 /** Zoom in to a node's full card, centred, and bloom its links. */
 function open(node: GNode) {
   if (swallowClick()) return
+  viewMoved = false
   expand(node)
   const target = layouts.value[0].points.get(node.id)
   if (target) setZoom(0, target)
@@ -488,6 +501,48 @@ function articleHref(title: string): string {
     path: ARTICLE_TEMPLATE_PATH,
     query: { ...preservedQueryFromLocationQuery(route.query), title },
   }).href
+}
+
+/** The reader has panned or zoomed since opening a node: leave the view alone. */
+let viewMoved = false
+
+/**
+ * Once a card's links have their places, glide so the card and its links
+ * fill the frame — centred on the group, but never losing the card itself.
+ */
+function frameBloom(cardId: string, ids: string[]) {
+  const run = () => {
+    if (viewMoved || !vp.w) return
+    const rects = layouts.value[-zoom.value].rects
+    const card = rects.get(cardId)
+    if (!card) return
+    let x0 = card.x
+    let y0 = card.y
+    let x1 = card.x + card.w
+    let y1 = card.y + card.h
+    for (const id of ids) {
+      const r = rects.get(id)
+      if (!r) continue
+      x0 = Math.min(x0, r.x)
+      y0 = Math.min(y0, r.y)
+      x1 = Math.max(x1, r.x + r.w)
+      y1 = Math.max(y1, r.y + r.h)
+    }
+    // Keep clear of the floating search (top) and key / zoom (bottom).
+    const PAD = 24
+    const TOP = 64
+    const BOTTOM = 56
+    const clamp = (v: number, lo: number, hi: number) =>
+      lo > hi ? (lo + hi) / 2 : Math.min(hi, Math.max(lo, v))
+    const cx = (x0 + x1) / 2
+    const cy = (y0 + y1) / 2 + (TOP - BOTTOM) / 2
+    panTo({
+      x: clamp(cx, card.x + card.w + PAD - vp.w / 2, card.x - PAD + vp.w / 2),
+      y: clamp(cy, card.y + card.h + BOTTOM - vp.h / 2, card.y - TOP + vp.h / 2),
+    })
+  }
+  if (zooming) afterZoom = run
+  else run()
 }
 
 /** The logo card shows the whole map; any other card opens and blooms. */
@@ -614,6 +669,7 @@ function onPointerMove(e: PointerEvent) {
   if (!drag.active && Math.hypot(dx, dy) < 6) return
   if (!drag.active) {
     drag.active = true
+    viewMoved = true
     dragging.value = true
     gliding.value = false
     root.value?.setPointerCapture(e.pointerId)
@@ -637,6 +693,7 @@ let wheelZoom = 0
 function onWheel(e: WheelEvent) {
   e.preventDefault()
   gliding.value = false
+  viewMoved = true
   if (e.ctrlKey) {
     wheelZoom += e.deltaY
     if (Math.abs(wheelZoom) > 40) {
