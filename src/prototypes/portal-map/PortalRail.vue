@@ -5,11 +5,17 @@
  * app, the other Wikimedia projects and the footer. (Search floats over the
  * map; the portal's vertical logo is the card in the middle of it.)
  */
-import { onBeforeUnmount, reactive } from 'vue'
-import { CdxIcon } from '@wikimedia/codex'
-import { cdxIconHeart } from '@wikimedia/codex-icons'
+import { onBeforeUnmount, reactive, ref } from 'vue'
+import { CdxButton, CdxIcon } from '@wikimedia/codex'
+import { cdxIconCollapse, cdxIconExpand, cdxIconHeart } from '@wikimedia/codex-icons'
 
-import { ALL_LANGUAGES_URL, TOP_LANGUAGES, fetchArticleCount, formatCount } from './languages'
+import {
+  ALL_LANGUAGES_URL,
+  MORE_LANGUAGES,
+  TOP_LANGUAGES,
+  fetchArticleCount,
+  formatCount,
+} from './languages'
 
 const base = import.meta.env.BASE_URL
 const asset = (file: string) => `${base}portal/${file}`
@@ -23,6 +29,9 @@ for (const l of TOP_LANGUAGES) {
   })
 }
 onBeforeUnmount(() => abort.abort())
+
+/** "More languages" accordion. */
+const moreLanguages = ref(false)
 
 const SISTERS = [
   {
@@ -142,12 +151,31 @@ const SISTERS = [
             </a>
           </li>
         </ul>
-        <a
-          class="rail__more cdx-button cdx-button--fake-button cdx-button--fake-button--enabled cdx-button--action-progressive cdx-button--weight-quiet"
-          :href="ALL_LANGUAGES_URL"
+        <div class="rail__accordion" :class="{ 'rail__accordion--open': moreLanguages }">
+          <div id="rail-more-langs" class="rail__accordion-inner" :inert="!moreLanguages">
+            <ul class="rail__more-langs">
+              <li v-for="l in MORE_LANGUAGES" :key="l.code">
+                <a :href="`https://${l.code}.wikipedia.org/`" :lang="l.code" :title="l.english">
+                  {{ l.name }}
+                </a>
+              </li>
+              <li>
+                <a :href="ALL_LANGUAGES_URL">All languages…</a>
+              </li>
+            </ul>
+          </div>
+        </div>
+        <CdxButton
+          class="rail__more"
+          action="progressive"
+          weight="quiet"
+          :aria-expanded="moreLanguages"
+          aria-controls="rail-more-langs"
+          @click="moreLanguages = !moreLanguages"
         >
-          More languages
-        </a>
+          {{ moreLanguages ? 'Fewer languages' : 'More languages' }}
+          <CdxIcon :icon="moreLanguages ? cdxIconCollapse : cdxIconExpand" />
+        </CdxButton>
       </section>
 
       <section class="rail__section" aria-labelledby="rail-donate">
@@ -322,6 +350,46 @@ const SISTERS = [
 
 .rail__more {
   margin-left: calc(-1 * var(--spacing-50));
+}
+
+/* Accordion: the list's height opens smoothly (0fr → 1fr). */
+.rail__accordion {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 300ms ease;
+}
+
+.rail__accordion--open {
+  grid-template-rows: 1fr;
+}
+
+.rail__accordion-inner {
+  min-height: 0;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+
+.rail__accordion--open .rail__accordion-inner {
+  opacity: 1;
+  transition-delay: 100ms;
+}
+
+.rail__more-langs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-25) var(--spacing-75);
+  margin: var(--spacing-25) 0 var(--spacing-50);
+  padding: 0;
+  list-style: none;
+  font-size: var(--font-size-small);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rail__accordion,
+  .rail__accordion-inner {
+    transition: none;
+  }
 }
 
 .rail__text {

@@ -96,6 +96,8 @@ interface GNode {
   due: number
   /** Animation delay once it's shown: what's left of `due` by then. */
   delay: number
+  /** An opened thumbnail: where it was, relative to where its card is, so the card grows out of it. */
+  morph?: Point
   /** Cards: their own links' bloom. */
   bloom: 'none' | 'loading' | 'done'
 }
@@ -124,7 +126,21 @@ const ringIds: string[] = []
 const loading = computed(() =>
   nodes.value.some((n) => n.bloom === 'loading' || (n.kind === 'thumb' && !n.ready)),
 )
-watch(loading, (value) => emit('loading', value), { immediate: true })
+/**
+ * The map's own loading bar is for opening it only. After that a bloom
+ * shouldn't interrupt: the card that's blooming pulses instead.
+ */
+const settled = ref(false)
+let sawLoading = false
+watch(
+  loading,
+  (value) => {
+    if (value) sawLoading = true
+    else if (sawLoading) settled.value = true
+    emit('loading', value && !settled.value)
+  },
+  { immediate: true },
+)
 
 const abort = new AbortController()
 const BLOOM_MAX = 16
@@ -302,8 +318,32 @@ async function bloom(id: string) {
 /** Open a bloomed thumbnail into a card, where it is. */
 function expand(node: GNode) {
   if (node.kind !== 'thumb' || !node.parent) return
+  const z = -zoom.value
+  const before = layouts.value[z].points.get(node.id)
   node.kind = 'card'
   history.value.push({ type: 'expand', id: node.id, from: node.parent })
+  const after = layouts.value[z].points.get(node.id)
+  if (before && after) node.morph = { x: before.x - after.x, y: before.y - after.y }
+}
+
+/*
+ * Fetch a node's links ahead, when the pointer reaches it, so that opening
+ * it blooms at once: its lead's links, their summaries and their images.
+ */
+const prefetched = new Set<string>()
+function prefetch(node: GNode) {
+  if (node.bloom !== 'none' || isLogo(node) || prefetched.has(node.id)) return
+  prefetched.add(node.id)
+  const { signal } = abort
+  void fetchArticleIntroLinks(node.title, signal).then((links) =>
+    Promise.all(
+      links.slice(0, 30).map((l) =>
+        fetchPageSummary(l.title, signal).then((s) => {
+          if (s?.thumbnail && !signal.aborted) new Image().src = s.thumbnail
+        }),
+      ),
+    ),
+  )
 }
 
 /** An image that won't load: show the thumbnail without it. */
@@ -676,9 +716,14 @@ function bloomFrom(d: Drawn) {
 }
 
 /** A section card fades in as its line from the centre arrives (its labels once it has). */
-function cardDelay(n: GNode) {
+function cardStyle(n: GNode) {
   const delay = n.eyebrow && n.parent ? `${n.delay + 450}ms` : '0ms'
-  return { '--node-delay': delay, animationDelay: delay }
+  return {
+    '--node-delay': delay,
+    animationDelay: delay,
+    // An opened thumbnail grows into its card from where it was.
+    ...(n.morph ? { '--from-x': `${n.morph.x}px`, '--from-y': `${n.morph.y}px` } : {}),
+  }
 }
 
 /** First sentence with the article's title in bold, as Explore shows it. */
@@ -741,7 +786,8 @@ const lines = computed<Line[]>(() => {
     const p = at.get(c.node.parent)
     if (!p) continue
     if (c.node.eyebrow) add(`h-${c.node.id}`, p, c, 'hub', toneOf(c.node).line, c.node.delay)
-    else add(`e-${c.node.id}`, p, c, 'explored', toneOf(c.node).line, 0)
+    // Already drawn as the thumbnail's line: it just turns dashed, no redraw.
+    else add(`e-${c.node.id}`, p, c, 'explored', toneOf(c.node).line)
   }
   // Card ↔ card that link to each other.
   for (let i = 0; i < cs.length; i++)
@@ -805,7 +851,9 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
           :style="bloomFrom(t)"
           :aria-label="`Open ${t.node.title}`"
           @click="open(t.node)"
-          @animationend="t.node.bloomed = true"
+          @pointerenter="prefetch(t.node)"
+          @focus="prefetch(t.node)"
+          @animationend.self="t.node.bloomed = true"
         >
           <span class="pm-node-dot" />
           <img
@@ -836,12 +884,16 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
             'pm-card--hub': !!card.node.eyebrow && card.node.id !== centreId,
             'pm-card--explored': !card.node.eyebrow && card.node.id !== centreId,
             'pm-card--logo': isLogo(card.node),
+            'pm-card--grown': !!card.node.morph,
+            'pm-card--blooming': settled && card.node.bloom === 'loading',
           }"
           role="button"
           tabindex="0"
           :aria-label="isLogo(card.node) ? 'Wikipedia — show the whole map' : card.node.title"
-          :style="cardDelay(card.node)"
+          :style="cardStyle(card.node)"
           @click="onCardClick(card.node)"
+          @pointerenter="prefetch(card.node)"
+          @focus="prefetch(card.node)"
           @keydown.enter.self="onCardClick(card.node)"
         >
           <!-- The portal's vertical logo: puzzle globe, wordmark, slogan. -->
@@ -1137,6 +1189,43 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
     var(--box-shadow-drop-medium);
 }
 
+/* An opened thumbnail: the card grows out of where the thumbnail was. */
+.pm-card--grown {
+  animation: pm-card-grow 600ms var(--bloom-ease) both;
+}
+
+@keyframes pm-card-grow {
+  from {
+    opacity: 0.6;
+    transform: translate(-50%, -50%) translate(var(--from-x, 0), var(--from-y, 0)) scale(0.36);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%);
+  }
+}
+
+/* Its links are on their way: a soft pulse on the card, not a loading bar. */
+.pm-card--blooming::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: var(--border-width-thick) var(--border-style-base) var(--node-color);
+  border-radius: inherit;
+  pointer-events: none;
+  animation: pm-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes pm-pulse {
+  0%,
+  100% {
+    opacity: 0.15;
+  }
+  50% {
+    opacity: 0.8;
+  }
+}
+
 @keyframes pm-fadein {
   from {
     opacity: 0;
@@ -1382,7 +1471,8 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
     animation-duration: 1ms;
     animation-delay: 0ms !important;
   }
-  .pm-card {
+  .pm-card,
+  .pm-card--blooming::after {
     animation: none;
   }
 }

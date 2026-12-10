@@ -73,11 +73,26 @@ export function firstSentence(text: string): string {
   return m === -1 ? text : text.slice(0, m + 1)
 }
 
-/** Article links in the lead section's paragraphs, in reading order. */
-export async function fetchArticleIntroLinks(
-  title: string,
-  signal?: AbortSignal,
-): Promise<IntroLink[]> {
+const introLinks = new Map<string, Promise<IntroLink[]>>()
+
+/**
+ * Article links in the lead section's paragraphs, in reading order. Cached
+ * for the session, so a link list fetched ahead (on hover) is there at once.
+ */
+export function fetchArticleIntroLinks(title: string, signal?: AbortSignal): Promise<IntroLink[]> {
+  const key = norm(title)
+  const cached = introLinks.get(key)
+  if (cached) return cached
+  const promise = loadArticleIntroLinks(title, signal).then((links) => {
+    // Don't keep a failed (empty) answer: the next ask can try again.
+    if (!links.length) introLinks.delete(key)
+    return links
+  })
+  introLinks.set(key, promise)
+  return promise
+}
+
+async function loadArticleIntroLinks(title: string, signal?: AbortSignal): Promise<IntroLink[]> {
   const params = new URLSearchParams({
     action: 'parse',
     page: title,

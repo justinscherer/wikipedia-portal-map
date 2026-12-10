@@ -2,7 +2,7 @@
 
 A prototype of [www.wikipedia.org](https://www.wikipedia.org) laid out like a map app's default view:
 
-- **Left rail** — the Wikipedia logo (as on article pages), languages (live article counts for the top eight, and a link to the rest), a donation ask, the app, the other Wikimedia projects and the footer.
+- **Left rail** — the Wikipedia logo (as on article pages), languages (live article counts for the top eight; more, Polish and Portuguese among them, open in an accordion), a donation ask, the app, the other Wikimedia projects and the footer.
 - **The map** — every article linked from English Wikipedia's Main Page (saved 10 December 2026), blooming open on load with the Explore animation from [rabbitholes](https://github.com/justinscherer/rabbitholes). The portal's puzzle-globe logo is the card in the middle; each Main Page section (featured article, in the news, did you know, on this day, featured picture, article for improvement) is a card ringed by its links, coloured with Codex's option colour tokens. The article for improvement's own links are left off.
 - **Search** floats over the map's top-left corner and re-centres the map on an article (`?article=`). A collapsed **key** in the bottom-left opens to list the sections and fly to each.
 - Tap any node to zoom in and bloom its own links. Drag or scroll to pan; pinch, ctrl + scroll or the buttons to zoom (cards → compact → dots).
