@@ -923,30 +923,49 @@ const lines = computed<Line[]>(() => {
 /** Hovered nodes grow by up to this much (less when they're close to a neighbour). */
 const HOVER_GROWTH = 0.06
 /** The furthest a beat pushes a node from its place, in px (less when crowded). */
-const PULSE_MAX = 8
-/** One heartbeat — lub, dub, rest — at a calm resting pace. */
-const BEAT_MS = 1500
+const PULSE_MAX = 14
+/** One heartbeat — lub, dub, rest — slow and calm. */
+const BEAT_MS = 2400
 /** How fast each beat ripples out across the map, in px per ms. */
-const WAVE_SPEED = 0.45
+const WAVE_SPEED = 0.25
 
 /**
- * Each node's share of the space round it, at the current zoom: half the
- * distance to its nearest neighbour, less 1px. Neighbours split every gap,
- * so as long as each node keeps its movement inside its share, two can
- * never touch. A node's pulse and its hover growth together stay inside it.
+ * The nodes that pulse: links shown as plain dots — no card and no image
+ * tile — so at the compact and dot zooms only; off the reader's trail, and
+ * settled after their bloom.
+ */
+const movers = computed(() => {
+  const out = new Set<string>()
+  if (zoom.value === 0) return out
+  for (const n of nodes.value)
+    if (n.kind === 'thumb' && n.bloomed && !stillIds.value.has(n.id)) out.add(n.id)
+  return out
+})
+
+/**
+ * Each node's share of the space round it, at the current zoom: its part of
+ * the gap to every neighbour, less 1px, at its tightest. Every gap is split
+ * so the two parts add up to the gap — half each between two pulsing nodes
+ * or two still ones; three-quarters to a pulsing node beside a still one
+ * (which only moves when hovered). As long as each node keeps its movement
+ * inside its share, two can never touch. A node's pulse and its hover
+ * growth together stay inside it.
  */
 const shares = computed(() => {
   const rects = [...layouts.value[-zoom.value].rects.entries()]
+  const moving = movers.value
   const out = new Map<string, number>()
   for (const [id, r] of rects) {
-    let d = Infinity
+    let share = Infinity
     for (const [other, o] of rects) {
       if (other === id) continue
       const dx = Math.max(0, o.x - (r.x + r.w), r.x - (o.x + o.w))
       const dy = Math.max(0, o.y - (r.y + r.h), r.y - (o.y + o.h))
-      d = Math.min(d, Math.hypot(dx, dy))
+      const d = Math.hypot(dx, dy)
+      const mine = moving.has(id) === moving.has(other) ? 0.5 : moving.has(id) ? 0.75 : 0.25
+      share = Math.min(share, d * mine)
     }
-    out.set(id, Math.max(0, (Number.isFinite(d) ? d : 40) / 2 - 1))
+    out.set(id, Math.max(0, (Number.isFinite(share) ? share : 20) - 1))
   }
   return out
 })
@@ -985,10 +1004,9 @@ function onHover(node: GNode, on: boolean) {
 /** The reader's trail stays still: the centre and every article they've opened. */
 const stillIds = computed(() => new Set([centreId, ...focused.value.map(nodeId)]))
 
-/** Nodes that pulse: settled thumbnails and section cards, off the trail. */
+/** Whether a node pulses (see `movers`). */
 function drifts(n: GNode): boolean {
-  if (stillIds.value.has(n.id)) return false
-  return n.kind === 'thumb' ? n.bloomed : !!n.eyebrow && !n.arriving
+  return movers.value.has(n.id)
 }
 
 /** A soft bump centred at `c` (width `w`) on a 0–1 cycle, wrapping round. */
