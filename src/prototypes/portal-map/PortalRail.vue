@@ -1,12 +1,13 @@
 <script setup lang="ts">
 /**
- * The left rail: what www.wikipedia.org has besides search — the vertical
- * puzzle-globe logo, then the languages, the app, the other Wikimedia
- * projects and the footer. (Search floats over the map.)
+ * The left rail: what www.wikipedia.org has besides its logo and search —
+ * the languages, a donation ask, the app, the other Wikimedia projects and
+ * the footer. (The logo is the card in the middle of the map; search floats
+ * over the map.)
  */
 import { onBeforeUnmount, reactive, ref } from 'vue'
 import { CdxButton, CdxIcon } from '@wikimedia/codex'
-import { cdxIconCollapse, cdxIconExpand } from '@wikimedia/codex-icons'
+import { cdxIconCollapse, cdxIconExpand, cdxIconHeart } from '@wikimedia/codex-icons'
 
 import { MORE_LANGUAGES, TOP_LANGUAGES, fetchArticleCount, formatCount } from './languages'
 
@@ -103,30 +104,8 @@ const SISTERS = [
 
 <template>
   <aside class="rail" aria-label="Wikipedia">
-    <header class="rail__head">
-      <a class="rail__logo" href="https://en.wikipedia.org/wiki/Main_Page">
-        <img
-          class="rail__globe"
-          :src="asset('Wikipedia-logo-v2@2x.png')"
-          width="150"
-          height="137"
-          alt=""
-        />
-        <h1 class="rail__wordmark-wrap">
-          <span
-            class="rail__wordmark"
-            :style="{ backgroundImage: `url(${asset('portal-sprite.svg')})` }"
-          >
-            Wikipedia
-          </span>
-          <strong class="rail__slogan">The Free Encyclopedia</strong>
-        </h1>
-      </a>
-    </header>
-
     <div class="rail__scroll">
-      <section class="rail__section" aria-labelledby="rail-langs">
-        <h2 id="rail-langs" class="rail__heading">Read Wikipedia in your language</h2>
+      <section class="rail__section" aria-label="Read Wikipedia in your language">
         <ul class="rail__langs">
           <li v-for="l in TOP_LANGUAGES" :key="l.code">
             <a
@@ -158,6 +137,23 @@ const SISTERS = [
         </CdxButton>
       </section>
 
+      <section class="rail__section" aria-labelledby="rail-donate">
+        <h2 id="rail-donate" class="rail__heading">Support Wikipedia</h2>
+        <p class="rail__text">
+          Wikipedia is hosted by the
+          <a href="https://wikimediafoundation.org/">Wikimedia Foundation</a>, a non-profit
+          organization that also hosts a range of other projects. You can support our work with a
+          donation.
+        </p>
+        <a
+          class="rail__donate cdx-button cdx-button--fake-button cdx-button--fake-button--enabled cdx-button--action-progressive cdx-button--weight-primary"
+          href="https://donate.wikimedia.org/"
+        >
+          <CdxIcon :icon="cdxIconHeart" />
+          Donate now
+        </a>
+      </section>
+
       <section class="rail__section" aria-labelledby="rail-app">
         <h2 id="rail-app" class="rail__heading">Wikipedia on your phone</h2>
         <p class="rail__text">
@@ -185,13 +181,7 @@ const SISTERS = [
       </section>
 
       <footer class="rail__foot">
-        <p>
-          Wikipedia is hosted by the
-          <a href="https://wikimediafoundation.org/">Wikimedia Foundation</a>, a non-profit
-          organization that also hosts a range of other projects.
-        </p>
         <p class="rail__foot-links">
-          <a href="https://donate.wikimedia.org/">Donate</a>
           <a href="https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use">Terms of Use</a>
           <a href="https://foundation.wikimedia.org/wiki/Policy:Privacy_policy">Privacy Policy</a>
         </p>
@@ -221,79 +211,24 @@ const SISTERS = [
   overscroll-behavior: contain;
   background-color: var(--background-color-base);
   box-shadow: var(--box-shadow-drop-medium);
-  border-right: var(--border-width-base) var(--border-style-base) var(--border-color-subtle);
   color: var(--color-base);
 }
 
-/* The portal's vertical logo: puzzle globe, wordmark, slogan. */
-.rail__head {
-  padding: var(--spacing-150) var(--spacing-100) var(--spacing-100);
-  border-bottom: var(--border-width-base) var(--border-style-base) var(--border-color-subtle);
-  text-align: center;
-}
-
-.rail__logo {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--spacing-50);
-  color: var(--color-base);
-  text-decoration: none;
-}
-
-.rail__globe {
-  display: block;
-  width: 150px;
-  height: auto;
-}
-
-.rail__wordmark-wrap {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--spacing-25);
-  margin: 0;
-  padding: 0;
-  border: 0;
-  font-family: var(--font-family-serif);
-  font-size: inherit;
-  font-weight: normal;
-  line-height: normal;
-}
-
-/* The portal's sprite, at its wordmark (as www.wikipedia.org draws it). */
-.rail__wordmark {
-  display: block;
-  width: 176px;
-  height: 32px;
-  overflow: hidden;
-  background-position: 0 -304px;
-  background-repeat: no-repeat;
-  color: transparent;
-  text-indent: -10000px;
-}
-
-.rail__slogan {
-  display: block;
-  font-family: var(--font-family-serif);
-  font-size: var(--font-size-large);
-  font-weight: normal;
-  line-height: var(--line-height-small);
-  color: var(--color-base);
-}
-
-[data-theme='dark'] .rail__wordmark {
-  filter: invert(1);
-}
-
-/* Logo and all: the whole rail scrolls. */
+/* The whole rail scrolls. */
 .rail__scroll {
   flex: none;
 }
 
 .rail__section {
   padding: var(--spacing-100);
-  border-bottom: var(--border-width-base) var(--border-style-base) var(--border-color-subtle);
+}
+
+.rail__section:first-child {
+  padding-top: var(--spacing-150);
+}
+
+.rail__donate {
+  margin-top: var(--spacing-75);
 }
 
 .rail__heading {
@@ -427,12 +362,6 @@ const SISTERS = [
     width: 100%;
     height: auto;
     max-height: 40vh;
-  }
-  .rail__head {
-    padding: var(--spacing-75);
-  }
-  .rail__globe {
-    width: 64px;
   }
 }
 </style>

@@ -1,6 +1,7 @@
 /**
- * Languages for the rail, as www.wikipedia.org lists them: the ten it puts
- * round the globe first (article counts fetched live), then more by name.
+ * Languages for the rail, as www.wikipedia.org lists them: the first eight
+ * of the ten it puts round the globe (article counts fetched live), then
+ * more by name — Polish and Portuguese among them, to make room.
  */
 import { wikimediaApiFetchHeaders } from '@/config'
 
@@ -21,8 +22,6 @@ export const TOP_LANGUAGES: PortalLanguage[] = [
   { code: 'fr', name: 'Français', english: 'French' },
   { code: 'zh', name: '中文', english: 'Chinese' },
   { code: 'it', name: 'Italiano', english: 'Italian' },
-  { code: 'pt', name: 'Português', english: 'Portuguese' },
-  { code: 'pl', name: 'Polski', english: 'Polish' },
 ]
 
 export const MORE_LANGUAGES: PortalLanguage[] = [
@@ -54,6 +53,8 @@ export const MORE_LANGUAGES: PortalLanguage[] = [
   { code: 'ms', name: 'Bahasa Melayu', english: 'Malay' },
   { code: 'nl', name: 'Nederlands', english: 'Dutch' },
   { code: 'no', name: 'Norsk (bokmål)', english: 'Norwegian (Bokmål)' },
+  { code: 'pl', name: 'Polski', english: 'Polish' },
+  { code: 'pt', name: 'Português', english: 'Portuguese' },
   { code: 'ro', name: 'Română', english: 'Romanian' },
   { code: 'sh', name: 'Srpskohrvatski', english: 'Serbo-Croatian' },
   { code: 'sk', name: 'Slovenčina', english: 'Slovak' },

@@ -104,6 +104,10 @@ const nodeId = (title: string) => `n:${norm(title)}`
 const centreTitle = props.article ?? WELCOME.hub
 const centreId = nodeId(centreTitle)
 const isMainPage = !props.article
+/** On the Main Page the centre card is the portal's logo, not an article. */
+const isLogo = (n: { id: string }) => isMainPage && n.id === centreId
+const base = import.meta.env.BASE_URL
+const asset = (file: string) => `${base}portal/${file}`
 
 const nodes = ref<GNode[]>([])
 const nodeById = computed(() => new Map(nodes.value.map((n) => [n.id, n])))
@@ -219,7 +223,6 @@ function seedMainPage() {
     return n
   }
   const centre = add(makeNode(WELCOME.hub, 'card', WELCOME.id, null))!
-  centre.eyebrow = { label: WELCOME.label, icon: WELCOME.icon }
   SECTIONS.forEach((s, i) => {
     const hub = add(makeNode(s.hub, 'card', s.id, centre.id))
     if (!hub) return
@@ -445,6 +448,13 @@ function articleHref(title: string): string {
     path: ARTICLE_TEMPLATE_PATH,
     query: { ...preservedQueryFromLocationQuery(route.query), title },
   }).href
+}
+
+/** The logo card shows the whole map; any other card opens and blooms. */
+function onCardClick(node: GNode) {
+  if (!isLogo(node)) return open(node)
+  if (swallowClick()) return
+  recentre()
 }
 
 /** "Read more": open the article. */
@@ -824,53 +834,76 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
           :class="{
             'pm-card--centre': card.node.id === centreId,
             'pm-card--hub': !!card.node.eyebrow && card.node.id !== centreId,
-            'pm-card--explored': !card.node.eyebrow,
+            'pm-card--explored': !card.node.eyebrow && card.node.id !== centreId,
+            'pm-card--logo': isLogo(card.node),
           }"
           role="button"
           tabindex="0"
-          :aria-label="card.node.title"
+          :aria-label="isLogo(card.node) ? 'Wikipedia — show the whole map' : card.node.title"
           :style="cardDelay(card.node)"
-          @click="open(card.node)"
-          @keydown.enter.self="open(card.node)"
+          @click="onCardClick(card.node)"
+          @keydown.enter.self="onCardClick(card.node)"
         >
-          <div v-if="card.node.eyebrow" class="pm-card-eyebrow">
-            <CdxIcon :icon="card.node.eyebrow.icon" size="small" />
-            <span>{{ card.node.eyebrow.label }}</span>
+          <!-- The portal's vertical logo: puzzle globe, wordmark, slogan. -->
+          <div v-if="isLogo(card.node)" class="pm-card-logo">
+            <img
+              class="pm-card-globe"
+              :src="asset('Wikipedia-logo-v2@2x.png')"
+              width="150"
+              height="137"
+              alt=""
+              draggable="false"
+            />
+            <span class="pm-card-logo-words">
+              <span
+                class="pm-card-wordmark"
+                :style="{ backgroundImage: `url(${asset('portal-sprite.svg')})` }"
+              >
+                Wikipedia
+              </span>
+              <span class="pm-card-slogan">The Free Encyclopedia</span>
+            </span>
           </div>
-          <div class="pm-card-body">
-            <div v-if="card.node.summary?.thumbnail" class="pm-card-img-wrap">
-              <img
-                class="pm-card-img"
-                :src="card.node.summary.thumbnail"
-                alt=""
-                draggable="false"
-              />
+          <template v-else>
+            <div v-if="card.node.eyebrow" class="pm-card-eyebrow">
+              <CdxIcon :icon="card.node.eyebrow.icon" size="small" />
+              <span>{{ card.node.eyebrow.label }}</span>
             </div>
-            <div class="pm-card-quote">
-              <CdxIcon class="pm-quote-icon" :icon="cdxIconQuotes" size="small" />
-              <div class="pm-card-text">
-                <template v-if="card.node.summary === undefined">Loading…</template>
-                <template v-else-if="card.node.summary === null">
-                  <b>{{ card.node.title }}</b> — preview unavailable.
-                </template>
-                <template v-else>
-                  <template v-for="(part, i) in sentenceParts(card.node)" :key="i">
-                    <b v-if="part.bold">{{ part.text }}</b>
-                    <template v-else>{{ part.text }}</template>
+            <div class="pm-card-body">
+              <div v-if="card.node.summary?.thumbnail" class="pm-card-img-wrap">
+                <img
+                  class="pm-card-img"
+                  :src="card.node.summary.thumbnail"
+                  alt=""
+                  draggable="false"
+                />
+              </div>
+              <div class="pm-card-quote">
+                <CdxIcon class="pm-quote-icon" :icon="cdxIconQuotes" size="small" />
+                <div class="pm-card-text">
+                  <template v-if="card.node.summary === undefined">Loading…</template>
+                  <template v-else-if="card.node.summary === null">
+                    <b>{{ card.node.title }}</b> — preview unavailable.
                   </template>
-                </template>
+                  <template v-else>
+                    <template v-for="(part, i) in sentenceParts(card.node)" :key="i">
+                      <b v-if="part.bold">{{ part.text }}</b>
+                      <template v-else>{{ part.text }}</template>
+                    </template>
+                  </template>
+                </div>
               </div>
             </div>
-          </div>
-          <div class="pm-readmore-row">
-            <a
-              class="pm-readmore"
-              :href="articleHref(card.node.title)"
-              @click.prevent.stop="onRead(card.node)"
-            >
-              Read more
-            </a>
-          </div>
+            <div class="pm-readmore-row">
+              <a
+                class="pm-readmore"
+                :href="articleHref(card.node.title)"
+                @click.prevent.stop="onRead(card.node)"
+              >
+                Read more
+              </a>
+            </div>
+          </template>
           <div class="pm-card-thumb-label">{{ card.node.title }}</div>
           <div class="pm-card-dot-label">{{ card.node.title }}</div>
         </div>
@@ -1048,6 +1081,54 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
 /* Section cards: a coloured top edge, like a category pin. */
 .pm-card--hub {
   border-top: 3px solid var(--node-color);
+}
+
+/* The logo card: the portal's vertical lockup, centred. */
+.pm-card-logo {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-50);
+  width: 100%;
+  padding: var(--spacing-50) 0 var(--spacing-25);
+}
+
+.pm-card-globe {
+  display: block;
+  width: 150px;
+  height: auto;
+}
+
+.pm-card-logo-words {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-25);
+  max-height: 80px;
+  overflow: hidden;
+}
+
+/* The portal's sprite, at its wordmark (as www.wikipedia.org draws it). */
+.pm-card-wordmark {
+  display: block;
+  width: 176px;
+  height: 32px;
+  overflow: hidden;
+  background-position: 0 -304px;
+  background-repeat: no-repeat;
+  color: transparent;
+  text-indent: -10000px;
+}
+
+[data-theme='dark'] .pm-card-wordmark {
+  filter: invert(1);
+}
+
+.pm-card-slogan {
+  font-family: var(--font-family-serif);
+  font-size: var(--font-size-large);
+  line-height: var(--line-height-small);
+  color: var(--color-base);
 }
 
 .pm-card--centre {
@@ -1398,6 +1479,7 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   width: 130px;
   padding: 4px;
 }
+.pm-zoom-m1 .pm-card-logo-words,
 .pm-zoom-m1 .pm-card-eyebrow,
 .pm-zoom-m1 .pm-card-quote,
 .pm-zoom-m1 .pm-readmore-row {
@@ -1406,6 +1488,12 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   padding: 0;
   opacity: 0;
   pointer-events: none;
+}
+.pm-zoom-m1 .pm-card-logo {
+  padding: var(--spacing-25) 0 0;
+}
+.pm-zoom-m1 .pm-card-globe {
+  width: 88px;
 }
 .pm-zoom-m1 .pm-card-img-wrap {
   height: 88px;
@@ -1496,6 +1584,9 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
     background-color 0.4s ease,
     box-shadow 0.4s ease,
     padding 0.4s ease;
+}
+.pm-zoom-morphing .pm-card-globe {
+  transition: width 0.5s cubic-bezier(0.4, 0, 0.2, 1);
 }
 .pm-zoom-morphing .pm-card-img-wrap {
   transition: height 0.5s cubic-bezier(0.4, 0, 0.2, 1);
