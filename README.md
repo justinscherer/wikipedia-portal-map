@@ -1,3 +1,17 @@
+# Wikipedia portal map
+
+A prototype of [www.wikipedia.org](https://www.wikipedia.org) laid out like a map app's default view:
+
+- **Left rail** — the Wikipedia logo (as on article pages), search, languages (live article counts for the top ten, more on demand), the app, the other Wikimedia projects and the footer.
+- **The map** — every article linked from English Wikipedia's Main Page (saved 10 December 2026), blooming open on load with the Explore animation from [rabbitholes](https://github.com/justinscherer/rabbitholes). "Wikipedia" sits in the middle; each Main Page section (featured article, in the news, did you know, on this day, featured picture, article for improvement) is a coloured card ringed by its links.
+- Tap any node to zoom in and bloom its own links. Drag or scroll to pan; pinch, ctrl + scroll or the buttons to zoom (cards → compact → dots). Search re-centres the map on that article (`?article=`); the rail's section list flies to each section.
+
+Run it: `npm install && npm run dev`, then open <http://localhost:5173/portal-map>. Code: [`src/prototypes/portal-map/`](src/prototypes/portal-map/).
+
+Built on [ProtoWiki](https://github.com/wikimedia/ProtoWiki). ProtoWiki's own README follows.
+
+---
+
 > [!NOTE]
 > This is an experimental project that's used internally at Wikimedia to create prototypes for research, testing, exploration, thought experiments, and fun. You are welcome to explore it and try it out too.
 

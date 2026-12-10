@@ -1,0 +1,1378 @@
+<script setup lang="ts">
+/**
+ * The map side of the portal: the rabbit-hole Explore graph (rabbitholes →
+ * rabbit-hole-path/explore/ExploreGraph.vue), re-rooted on today's Main Page.
+ *
+ * With no `article`, "Wikipedia" sits in the middle as a card, the Main
+ * Page's sections ring it as cards (each led by the article it features),
+ * and every other article the Main Page links to blooms around the section
+ * it's in. With an `article` (a search), that article is the middle card and
+ * its lead's links bloom around it, as in Explore.
+ *
+ * Tapping any node zooms in to its full card and blooms its links in turn.
+ * "Read more" opens the article. Drag or scroll to pan; pinch, ctrl + scroll
+ * or the buttons step between three zoom levels (cards → compact → dots).
+ */
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { CdxButton, CdxIcon } from '@wikimedia/codex'
+import {
+  cdxIconAdd,
+  cdxIconQuotes,
+  cdxIconSearch,
+  cdxIconSubtract,
+  cdxIconZoomOut,
+} from '@wikimedia/codex-icons'
+import type { Icon } from '@wikimedia/codex-icons'
+
+import { preservedQueryFromLocationQuery } from '@/appearance'
+import { ARTICLE_TEMPLATE_PATH } from '@/composables/webTemplatePaths'
+import {
+  edgeKey,
+  fetchArticleIntroLinks,
+  fetchNodeConnections,
+  fetchPageSummary,
+  norm,
+  scoreNode,
+  type PageSummary,
+} from './exploreApi'
+import {
+  ZOOMS,
+  ZOOM_SCALES,
+  cardBox,
+  layoutGraph,
+  thumbBox,
+  type GraphLayout,
+  type Item,
+  type LayoutEvent,
+  type Point,
+  type Zoom,
+} from './layout'
+import { SECTIONS, WELCOME, type MainPageSection } from './mainPage'
+
+const props = defineProps<{
+  /** Centre the map on this article instead of the Main Page. */
+  article?: string
+}>()
+
+const emit = defineEmits<{
+  /** True while links are still blooming. */
+  loading: [loading: boolean]
+}>()
+
+const router = useRouter()
+const route = useRoute()
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+/* ── Graph data ─────────────────────────────────────────────── */
+
+const sectionById = new Map<string, MainPageSection>([WELCOME, ...SECTIONS].map((s) => [s.id, s]))
+const SEARCH_SECTION: MainPageSection = {
+  ...WELCOME,
+  id: 'search',
+  label: 'Search result',
+  color: 'var(--color-progressive, #36c)',
+}
+sectionById.set(SEARCH_SECTION.id, SEARCH_SECTION)
+
+interface GNode {
+  id: string
+  title: string
+  /** A card (the centre, a section's lead article, or an opened thumbnail) or a bloomed thumbnail. */
+  kind: 'card' | 'thumb'
+  /** Main Page section it belongs to — sets its colour. */
+  section: string
+  /** Section cards: the Main Page section they lead (eyebrow label). */
+  eyebrow?: { label: string; icon: Icon }
+  /** The card it bloomed from. */
+  parent: string | null
+  /** `undefined` loading, `null` unavailable. */
+  summary?: PageSummary | null
+  /** Thumbnails: shown (summary and image loaded), so the bloom animation can start. */
+  ready: boolean
+  /** Thumbnails: bloom animation done — edges to it are drawn from then. */
+  bloomed: boolean
+  /** When its bloom is due, ms after the map opened (Main Page cascade). */
+  due: number
+  delay: number
+  rot: number
+  /** Cards: their own links' bloom. */
+  bloom: 'none' | 'loading' | 'done'
+}
+
+const nodeId = (title: string) => `n:${norm(title)}`
+const centreTitle = props.article ?? WELCOME.hub
+const centreId = nodeId(centreTitle)
+const isMainPage = !props.article
+
+const nodes = ref<GNode[]>([])
+const nodeById = computed(() => new Map(nodes.value.map((n) => [n.id, n])))
+/** What's happened, in order — the layout replays it. */
+const history = ref<
+  (
+    { type: 'bloom'; card: string; items: string[] } | { type: 'expand'; id: string; from: string }
+  )[]
+>([])
+const connections = ref(new Set<string>())
+/** The ring of section cards around the centre (Main Page only). */
+const ringIds: string[] = []
+
+const loading = computed(() =>
+  nodes.value.some((n) => n.bloom === 'loading' || (n.kind === 'thumb' && !n.ready)),
+)
+watch(loading, (value) => emit('loading', value), { immediate: true })
+
+const abort = new AbortController()
+const ROTS = [-5, 4, -3, 6, -7, 3, -4, 5]
+const BLOOM_MAX = 16
+const openedAt = performance.now()
+
+function makeNode(
+  title: string,
+  kind: GNode['kind'],
+  section: string,
+  parent: string | null,
+): GNode {
+  return {
+    id: nodeId(title),
+    title,
+    kind,
+    section,
+    parent,
+    summary: undefined,
+    ready: kind === 'card',
+    bloomed: kind === 'card',
+    due: 0,
+    delay: 0,
+    rot: 0,
+    bloom: 'none',
+  }
+}
+
+/** Fetch a node's summary; a thumbnail is shown once it (and its image, if any) is in. */
+function loadSummary(node: GNode) {
+  void fetchPageSummary(node.title, abort.signal).then((s) => {
+    if (abort.signal.aborted) return
+    const live = nodeById.value.get(node.id)
+    if (!live) return
+    live.summary = s
+    if (live.kind === 'thumb' && !s?.thumbnail) markReady(live)
+  })
+}
+
+/** Start a thumbnail's bloom — at its place in the cascade, however long its image took. */
+function markReady(node: GNode) {
+  if (node.ready) return
+  node.delay = Math.max(0, openedAt + node.due - performance.now())
+  node.ready = true
+}
+
+/** The Main Page: the centre, its sections in a ring, and each section's links around it. */
+function seedMainPage() {
+  const taken = new Set<string>()
+  const add = (n: GNode) => {
+    if (taken.has(n.id)) return null
+    taken.add(n.id)
+    nodes.value.push(n)
+    return n
+  }
+  const centre = add(makeNode(WELCOME.hub, 'card', WELCOME.id, null))!
+  centre.eyebrow = { label: WELCOME.label, icon: WELCOME.icon }
+  for (const s of SECTIONS) {
+    const hub = add(makeNode(s.hub, 'card', s.id, centre.id))
+    if (!hub) continue
+    hub.eyebrow = { label: s.label, icon: s.icon }
+    ringIds.push(hub.id)
+  }
+  // Each section blooms in turn, then the welcome banner's own links.
+  ;[...SECTIONS, WELCOME].forEach((s, si) => {
+    const hub = nodeId(s.hub)
+    const items: string[] = []
+    s.links.forEach((title, i) => {
+      const n = add(makeNode(title, 'thumb', s.id, hub))
+      if (!n) return
+      n.due = 250 + si * 320 + i * 45
+      n.rot = ROTS[i % 8]
+      items.push(n.id)
+    })
+    history.value.push({ type: 'bloom', card: hub, items })
+  })
+  for (const n of nodes.value) loadSummary(n)
+  const titles = nodes.value.map((n) => n.title)
+  void fetchNodeConnections(titles, abort.signal).then((conns) => {
+    if (!abort.signal.aborted) connections.value = new Set([...connections.value, ...conns])
+  })
+}
+
+/** Bloom a card's links around it: its lead's links that have images, best first (Explore keeps 16). */
+async function bloom(id: string) {
+  const node = nodeById.value.get(id)
+  if (!node || node.kind === 'thumb' || node.bloom !== 'none') return
+  node.bloom = 'loading'
+  const { signal } = abort
+  try {
+    const links = (await fetchArticleIntroLinks(node.title, signal)).slice(0, 30)
+    const taken = () => new Set(nodes.value.map((n) => norm(n.title)))
+    const before = taken()
+    const results = await Promise.all(
+      links.filter((l) => !before.has(norm(l.title))).map((l) => fetchPageSummary(l.title, signal)),
+    )
+    if (signal.aborted) return
+    // Check again: another bloom may have added some of these meanwhile.
+    const now = taken()
+    const seen = new Set<string>()
+    const picked = results
+      .filter((s): s is PageSummary => {
+        if (!s?.thumbnail || now.has(norm(s.title)) || seen.has(norm(s.title))) return false
+        seen.add(norm(s.title))
+        return true
+      })
+      .sort((a, b) => scoreNode(b) - scoreNode(a))
+      .slice(0, BLOOM_MAX)
+    const due = performance.now() - openedAt
+    const fresh: GNode[] = picked.map((s, i) => ({
+      ...makeNode(s.title, 'thumb', node.section, id),
+      summary: s,
+      due: due + i * 55,
+      rot: ROTS[i % 8],
+    }))
+    nodes.value.push(...fresh)
+    history.value.push({ type: 'bloom', card: id, items: fresh.map((n) => n.id) })
+
+    // Which of the new thumbnails link to each other and to what's already on the map.
+    const titles = [...new Set([...fresh.map((n) => n.title), ...nodes.value.map((n) => n.title)])]
+    const conns = await fetchNodeConnections(titles.slice(0, 150), signal)
+    if (!signal.aborted) connections.value = new Set([...connections.value, ...conns])
+  } finally {
+    node.bloom = 'done'
+  }
+}
+
+/** Open a bloomed thumbnail into a card, where it is. */
+function expand(node: GNode) {
+  if (node.kind !== 'thumb' || !node.parent) return
+  node.kind = 'card'
+  history.value.push({ type: 'expand', id: node.id, from: node.parent })
+}
+
+/** An image that won't load: show the thumbnail without it. */
+function onThumbError(node: GNode) {
+  if (node.summary) node.summary = { ...node.summary, thumbnail: null }
+  markReady(node)
+}
+
+/* ── Layout: one per zoom level, so labels never overlap at any of them ── */
+
+const root = ref<HTMLElement | null>(null)
+const vp = reactive({ w: 0, h: 0 })
+
+let measureCtx: CanvasRenderingContext2D | null = null
+const widths = new Map<string, number>()
+/** Label text width, measured in the label font. */
+function measure(text: string): number {
+  let w = widths.get(text)
+  if (w === undefined) {
+    if (!measureCtx) {
+      measureCtx = document.createElement('canvas').getContext('2d')
+      // Same font as `.pm-root`.
+      if (measureCtx) measureCtx.font = '11px sans-serif'
+    }
+    w = measureCtx?.measureText(text).width ?? text.length * 6
+    widths.set(text, w)
+  }
+  return w
+}
+
+type History = typeof history.value
+
+function layoutAt(z: Zoom, hist: History, extraTitles?: Map<string, string>): GraphLayout {
+  const titleOf = (id: string) => nodeById.value.get(id)?.title ?? extraTitles?.get(id) ?? id
+  const card = (id: string): Item => ({
+    id,
+    box: cardBox(z, titleOf(id), id === centreId, measure, !!nodeById.value.get(id)?.eyebrow),
+  })
+  const thumb = (id: string): Item => ({ id, box: thumbBox(z, titleOf(id), measure) })
+  const evs: LayoutEvent[] = hist.map((ev) =>
+    ev.type === 'bloom'
+      ? { type: 'bloom', card: ev.card, items: ev.items.map(thumb) }
+      : { type: 'expand', id: ev.id, from: ev.from, box: card(ev.id).box },
+  )
+  return layoutGraph(card(centreId), ringIds.map(card), evs, vp.w && vp.h ? vp.w / vp.h : 1.5)
+}
+
+const layouts = computed(() => ZOOMS.map((z) => layoutAt(z, history.value)))
+
+/* ── View: zoom, focus, pan ─────────────────────────────────── */
+
+/** 0, -1 or -2. */
+const zoom = ref<Zoom>(0)
+/** Zoom tween: positions are drawn between the `from` and `to` layouts. */
+const tween = reactive<{ from: Zoom; to: Zoom; t: number }>({ from: 0, to: 0, t: 1 })
+/** Screen point (in the current layout) at the centre of the view. */
+const focus = reactive<Point>({ x: 0, y: 0 })
+/** Animate the world's transform (a pan to a node). */
+const gliding = ref(false)
+/** CSS shape-morph transitions while a zoom tweens. */
+const morphing = ref(false)
+/** Zoom class — switched a frame after `morphing` so transitions fire. */
+const zoomClass = ref('pm-zoom-0')
+const zoomClassFor = (z: Zoom) => ['pm-zoom-0', 'pm-zoom-m1', 'pm-zoom-m2'][-z]
+
+const worldStyle = computed(() => ({
+  transform: `translate(${vp.w / 2 - focus.x}px, ${vp.h / 2 - focus.y}px)`,
+}))
+
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t
+
+/** Where a node is drawn right now. */
+function pointOf(id: string): Point | undefined {
+  const b = layouts.value[-tween.to].points.get(id)
+  if (!b || tween.t >= 1) return b
+  const a = layouts.value[-tween.from].points.get(id)
+  return a ? { x: lerp(a.x, b.x, tween.t), y: lerp(a.y, b.y, tween.t) } : b
+}
+
+let zoomRaf = 0
+/** Step to a zoom level; `target` is where to look in the new layout (default: keep the view). */
+function setZoom(level: number, target?: Point) {
+  const next = Math.max(-2, Math.min(0, level)) as Zoom
+  if (next === zoom.value) {
+    if (target) panTo(target)
+    return
+  }
+  const from = zoom.value
+  zoom.value = next
+  cancelAnimationFrame(zoomRaf)
+  gliding.value = false
+  const ratio = ZOOM_SCALES[-next] / ZOOM_SCALES[-from]
+  const focusFrom = { ...focus }
+  const focusTo = target ?? { x: focus.x * ratio, y: focus.y * ratio }
+  const duration = reducedMotion ? 0 : 620
+  morphing.value = !reducedMotion
+  const apply = (t: number) => {
+    tween.t = t
+    focus.x = lerp(focusFrom.x, focusTo.x, t)
+    focus.y = lerp(focusFrom.y, focusTo.y, t)
+  }
+  tween.from = from
+  tween.to = next
+  apply(0)
+  requestAnimationFrame(() => {
+    zoomClass.value = zoomClassFor(next)
+    const finish = () => {
+      apply(1)
+      tween.from = next
+      morphing.value = false
+    }
+    if (!duration) return finish()
+    const start = performance.now()
+    const ease = (t: number) => (t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t)
+    const tick = (now: number) => {
+      const raw = Math.min((now - start) / duration, 1)
+      apply(ease(raw))
+      if (raw < 1) zoomRaf = requestAnimationFrame(tick)
+      else finish()
+    }
+    zoomRaf = requestAnimationFrame(tick)
+  })
+}
+
+function panTo(p: Point) {
+  gliding.value = !reducedMotion
+  focus.x = p.x
+  focus.y = p.y
+}
+
+/** Zoom in to a node's full card, centred, and bloom its links. */
+function open(node: GNode) {
+  if (swallowClick()) return
+  expand(node)
+  const target = layouts.value[0].points.get(node.id)
+  if (target) setZoom(0, target)
+  void bloom(node.id)
+}
+
+function articleHref(title: string): string {
+  return router.resolve({
+    path: ARTICLE_TEMPLATE_PATH,
+    query: { ...preservedQueryFromLocationQuery(route.query), title },
+  }).href
+}
+
+/** "Read more": open the article. */
+function onRead(node: GNode) {
+  if (swallowClick()) return
+  void router.push(articleHref(node.title))
+}
+
+/** The zoom level at which the whole map fits, and the view centred on the middle card. */
+function fitLevel(): Zoom {
+  const PAD = 24
+  // Before a search's bloom arrives, plan for a full one so the view doesn't jump.
+  const placeholders = new Map(
+    Array.from({ length: BLOOM_MAX }, (_, i) => [`placeholder:${i}`, 'Placeholder article']),
+  )
+  const hist: History = history.value.length
+    ? history.value
+    : [{ type: 'bloom', card: centreId, items: [...placeholders.keys()] }]
+  return (
+    ZOOMS.find((z) => {
+      const e = layoutAt(z, hist, placeholders).extent
+      return e.x * 2 + PAD * 2 <= vp.w && e.y * 2 + PAD * 2 <= vp.h
+    }) ?? -2
+  )
+}
+
+/** The Main Page opens no further out than compact (dots on a phone); a search opens to fit. */
+function openingLevel(): Zoom {
+  if (!isMainPage) return fitLevel()
+  return Math.max(fitLevel(), vp.w < 600 ? -2 : -1) as Zoom
+}
+
+function fitView() {
+  if (!vp.w) return
+  // The Main Page opens like a map at street-name level: the sections and
+  // their articles' names, with more to pan to.
+  const level = openingLevel()
+  zoom.value = level
+  tween.from = level
+  tween.to = level
+  tween.t = 1
+  zoomClass.value = zoomClassFor(level)
+  focus.x = 0
+  focus.y = 0
+}
+
+/** Back to where the map opened. */
+function recentre() {
+  const level = openingLevel()
+  if (level === zoom.value) panTo({ x: 0, y: 0 })
+  else setZoom(level, { x: 0, y: 0 })
+}
+
+/** Fly to an article on the map and open it; false when it isn't on the map. */
+function goTo(title: string): boolean {
+  const node = nodeById.value.get(nodeId(title))
+  if (!node) return false
+  dragged = false
+  open(node)
+  return true
+}
+
+/** Fly to a Main Page section's card. */
+function goToSection(id: string): boolean {
+  const s = sectionById.get(id)
+  return s ? goTo(s.hub) : false
+}
+
+defineExpose({ goTo, goToSection, recentre })
+
+/* Pointer pan (6px threshold, click after a drag is swallowed) and pinch to step zoom. */
+const pointers = new Map<number, Point>()
+let drag: { start: Point; focus: Point; active: boolean } | null = null
+let pinchBase = 0
+let dragged = false
+const dragging = ref(false)
+
+function swallowClick() {
+  if (!dragged) return false
+  dragged = false
+  return true
+}
+
+const pinchDistance = () => {
+  const [a, b] = [...pointers.values()]
+  return Math.hypot(a.x - b.x, a.y - b.y)
+}
+
+function onPointerDown(e: PointerEvent) {
+  if (e.button !== 0) return
+  if ((e.target as HTMLElement).closest('.pm-controls')) return
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+  dragged = false
+  if (pointers.size === 1) {
+    drag = { start: { x: e.clientX, y: e.clientY }, focus: { ...focus }, active: false }
+  } else if (pointers.size === 2) {
+    drag = null
+    pinchBase = pinchDistance()
+  }
+}
+
+function onPointerMove(e: PointerEvent) {
+  if (!pointers.has(e.pointerId)) return
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+  if (pointers.size === 2 && pinchBase) {
+    const ratio = pinchDistance() / pinchBase
+    if (ratio > 1.3 || ratio < 0.77) {
+      setZoom(zoom.value + (ratio > 1 ? 1 : -1))
+      pinchBase = pinchDistance()
+      dragged = true
+    }
+    return
+  }
+  if (!drag) return
+  const dx = e.clientX - drag.start.x
+  const dy = e.clientY - drag.start.y
+  if (!drag.active && Math.hypot(dx, dy) < 6) return
+  if (!drag.active) {
+    drag.active = true
+    dragging.value = true
+    gliding.value = false
+    root.value?.setPointerCapture(e.pointerId)
+  }
+  focus.x = drag.focus.x - dx
+  focus.y = drag.focus.y - dy
+}
+
+function onPointerUp(e: PointerEvent) {
+  pointers.delete(e.pointerId)
+  if (drag?.active) dragged = true
+  if (pointers.size < 2) pinchBase = 0
+  if (pointers.size === 0) {
+    drag = null
+    dragging.value = false
+  }
+}
+
+/* Trackpad: two-finger scroll pans, pinch (ctrl + wheel) steps the zoom. */
+let wheelZoom = 0
+function onWheel(e: WheelEvent) {
+  e.preventDefault()
+  gliding.value = false
+  if (e.ctrlKey) {
+    wheelZoom += e.deltaY
+    if (Math.abs(wheelZoom) > 40) {
+      setZoom(zoom.value + (wheelZoom < 0 ? 1 : -1))
+      wheelZoom = 0
+    }
+    return
+  }
+  focus.x += e.deltaX
+  focus.y += e.deltaY
+}
+
+let resizeObserver: ResizeObserver | null = null
+let fitted = false
+if (isMainPage) {
+  seedMainPage()
+} else {
+  const centre = makeNode(centreTitle, 'card', SEARCH_SECTION.id, null)
+  centre.eyebrow = { label: SEARCH_SECTION.label, icon: cdxIconSearch }
+  nodes.value.push(centre)
+  loadSummary(centre)
+}
+
+onMounted(() => {
+  resizeObserver = new ResizeObserver(([entry]) => {
+    vp.w = entry.contentRect.width
+    vp.h = entry.contentRect.height
+    if (!fitted && vp.w) {
+      fitted = true
+      fitView()
+    }
+  })
+  if (root.value) resizeObserver.observe(root.value)
+  if (!isMainPage) void bloom(centreId)
+})
+
+onBeforeUnmount(() => {
+  abort.abort()
+  resizeObserver?.disconnect()
+  cancelAnimationFrame(zoomRaf)
+  emit('loading', false)
+})
+
+/* ── Drawing ────────────────────────────────────────────────── */
+
+interface Drawn {
+  node: GNode
+  x: number
+  y: number
+}
+const placed = computed(() =>
+  nodes.value
+    .map((node) => ({ node, at: pointOf(node.id) }))
+    .filter((d): d is { node: GNode; at: Point } => !!d.at)
+    .map(({ node, at }) => ({ node, x: at.x, y: at.y })),
+)
+const cards = computed<Drawn[]>(() => placed.value.filter((d) => d.node.kind !== 'thumb'))
+const thumbs = computed<Drawn[]>(() => placed.value.filter((d) => d.node.kind === 'thumb'))
+
+const colorOf = (n: GNode) => sectionById.get(n.section)?.color ?? 'var(--color-progressive, #36c)'
+
+/** First sentence with the article's title in bold, as Explore shows it. */
+function sentenceParts(node: GNode): { text: string; bold: boolean }[] {
+  const text = node.summary?.sentence
+  if (!text) return []
+  const name = node.summary?.title ?? node.title
+  const at = text.toLowerCase().indexOf(name.toLowerCase())
+  if (at < 0) return [{ text, bold: false }]
+  return [
+    { text: text.slice(0, at), bold: false },
+    { text: text.slice(at, at + name.length), bold: true },
+    { text: text.slice(at + name.length), bold: false },
+  ]
+}
+
+interface Line {
+  key: string
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+  kind: 'hub' | 'explored' | 'link' | 'faint'
+  color: string
+}
+
+/** Explore's `redrawAllLines` rules. */
+const lines = computed<Line[]>(() => {
+  const out: Line[] = []
+  const add = (key: string, a: Drawn, b: Drawn, kind: Line['kind'], color: string) =>
+    out.push({ key, x1: a.x, y1: a.y, x2: b.x, y2: b.y, kind, color })
+  const connected = (a: GNode, b: GNode) => connections.value.has(edgeKey(a.title, b.title))
+  const at = new Map(placed.value.map((d) => [d.node.id, d]))
+  const cs = cards.value
+  const ts = thumbs.value.filter((d) => d.node.bloomed)
+  const grey = 'var(--color-subtle, #54595d)'
+
+  // A card → the thumbnails it bloomed, in its section's colour.
+  for (const t of ts) {
+    const p = t.node.parent ? at.get(t.node.parent) : undefined
+    if (p) add(`b-${t.node.id}`, p, t, 'link', colorOf(t.node))
+  }
+  // Thumbnail ↔ thumbnail that link to each other on Wikipedia.
+  for (let i = 0; i < ts.length; i++)
+    for (let j = i + 1; j < ts.length; j++)
+      if (connected(ts[i].node, ts[j].node))
+        add(`t-${ts[i].node.id}-${ts[j].node.id}`, ts[i], ts[j], 'faint', grey)
+  // A card ↔ another card's thumbnail it links to.
+  for (const t of ts)
+    for (const c of cs)
+      if (c.node.id !== t.node.parent && connected(t.node, c.node))
+        add(`x-${c.node.id}-${t.node.id}`, c, t, 'faint', grey)
+  // The centre → each section's card; an opened card from the card it bloomed from.
+  for (const c of cs) {
+    if (!c.node.parent) continue
+    const p = at.get(c.node.parent)
+    if (!p) continue
+    if (c.node.eyebrow) add(`h-${c.node.id}`, p, c, 'hub', colorOf(c.node))
+    else add(`e-${c.node.id}`, p, c, 'explored', colorOf(c.node))
+  }
+  // Card ↔ card that link to each other.
+  for (let i = 0; i < cs.length; i++)
+    for (let j = i + 1; j < cs.length; j++)
+      if (
+        connected(cs[i].node, cs[j].node) &&
+        cs[i].node.parent !== cs[j].node.id &&
+        cs[j].node.parent !== cs[i].node.id
+      )
+        add(`c-${cs[i].node.id}-${cs[j].node.id}`, cs[i], cs[j], 'faint', grey)
+  return out
+})
+
+const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
+</script>
+
+<template>
+  <div
+    ref="root"
+    class="pm-root"
+    :class="{ 'pm-dragging': dragging }"
+    @pointerdown="onPointerDown"
+    @pointermove="onPointerMove"
+    @pointerup="onPointerUp"
+    @pointercancel="onPointerUp"
+    @wheel="onWheel"
+  >
+    <div
+      class="pm-world"
+      :class="[zoomClass, { 'pm-gliding': gliding, 'pm-zoom-morphing': morphing }]"
+      :style="worldStyle"
+      @transitionend.self="gliding = false"
+    >
+      <svg class="pm-edges" aria-hidden="true">
+        <line
+          v-for="l in lines"
+          :key="l.key"
+          :x1="l.x1"
+          :y1="l.y1"
+          :x2="l.x2"
+          :y2="l.y2"
+          :class="`pm-edge pm-edge--${l.kind}`"
+          :style="{ stroke: l.color }"
+        />
+      </svg>
+
+      <div
+        v-for="t in thumbs"
+        :key="t.node.id"
+        class="pm-thumb-anchor"
+        :style="{ left: `${t.x}px`, top: `${t.y}px`, '--node-color': colorOf(t.node) }"
+      >
+        <button
+          type="button"
+          class="pm-node"
+          :class="{
+            'pm-node--ready': t.node.ready,
+            'pm-node--noimg': t.node.summary !== undefined && !t.node.summary?.thumbnail,
+          }"
+          :style="{ '--bloom-rot': `${t.node.rot}deg`, animationDelay: `${t.node.delay}ms` }"
+          :aria-label="`Open ${t.node.title}`"
+          @click="open(t.node)"
+          @animationend="t.node.bloomed = true"
+        >
+          <span class="pm-node-dot" />
+          <img
+            v-if="t.node.summary?.thumbnail"
+            :src="t.node.summary.thumbnail"
+            alt=""
+            draggable="false"
+            @load="markReady(t.node)"
+            @error="onThumbError(t.node)"
+          />
+          <span v-else class="pm-node-noimg" aria-hidden="true">
+            {{ t.node.title }}
+          </span>
+          <span class="pm-caption">{{ t.node.title }}</span>
+        </button>
+      </div>
+
+      <div
+        v-for="card in cards"
+        :key="card.node.id"
+        class="pm-card-anchor"
+        :style="{ left: `${card.x}px`, top: `${card.y}px`, '--node-color': colorOf(card.node) }"
+      >
+        <div
+          class="pm-card"
+          :class="{
+            'pm-card--centre': card.node.id === centreId,
+            'pm-card--hub': !!card.node.eyebrow && card.node.id !== centreId,
+            'pm-card--explored': !card.node.eyebrow,
+          }"
+          role="button"
+          tabindex="0"
+          :aria-label="card.node.title"
+          @click="open(card.node)"
+          @keydown.enter.self="open(card.node)"
+        >
+          <div v-if="card.node.eyebrow" class="pm-card-eyebrow">
+            <CdxIcon :icon="card.node.eyebrow.icon" size="small" />
+            <span>{{ card.node.eyebrow.label }}</span>
+          </div>
+          <div class="pm-card-body">
+            <div v-if="card.node.summary?.thumbnail" class="pm-card-img-wrap">
+              <img
+                class="pm-card-img"
+                :src="card.node.summary.thumbnail"
+                alt=""
+                draggable="false"
+              />
+            </div>
+            <div class="pm-card-quote">
+              <CdxIcon class="pm-quote-icon" :icon="cdxIconQuotes" size="small" />
+              <div class="pm-card-text">
+                <template v-if="card.node.summary === undefined">Loading…</template>
+                <template v-else-if="card.node.summary === null">
+                  <b>{{ card.node.title }}</b> — preview unavailable.
+                </template>
+                <template v-else>
+                  <template v-for="(part, i) in sentenceParts(card.node)" :key="i">
+                    <b v-if="part.bold">{{ part.text }}</b>
+                    <template v-else>{{ part.text }}</template>
+                  </template>
+                </template>
+              </div>
+            </div>
+          </div>
+          <div class="pm-readmore-row">
+            <a
+              class="pm-readmore"
+              :href="articleHref(card.node.title)"
+              @click.prevent.stop="onRead(card.node)"
+            >
+              Read more
+            </a>
+          </div>
+          <div class="pm-card-thumb-label">{{ card.node.title }}</div>
+          <div class="pm-card-dot-label">{{ card.node.title }}</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="pm-controls">
+      <CdxButton
+        class="pm-recentre"
+        weight="quiet"
+        aria-label="Show the whole map"
+        title="Show the whole map"
+        @click="recentre"
+      >
+        <CdxIcon :icon="cdxIconZoomOut" />
+      </CdxButton>
+      <div class="pm-zoom-ctrl" role="group" :aria-label="`Zoom: ${zoomLabel}`">
+        <CdxButton
+          weight="quiet"
+          aria-label="Zoom in"
+          :disabled="zoom >= 0"
+          @click="setZoom(zoom + 1)"
+        >
+          <CdxIcon :icon="cdxIconAdd" />
+        </CdxButton>
+        <CdxButton
+          weight="quiet"
+          aria-label="Zoom out"
+          :disabled="zoom <= -2"
+          @click="setZoom(zoom - 1)"
+        >
+          <CdxIcon :icon="cdxIconSubtract" />
+        </CdxButton>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+/* Ported from the rabbit-hole Explore map's pp-* styles; colours are Codex tokens. */
+.pm-root {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background-color: var(--background-color-neutral-subtle, #f8f9fa);
+  /* A faint dot grid, so the map reads as a surface you can move. */
+  background-image: radial-gradient(
+    circle,
+    var(--border-color-subtle, #c8ccd1) 1px,
+    transparent 1.2px
+  );
+  background-size: 24px 24px;
+  /* Label widths are measured in this font (see `measure`). */
+  font-family: sans-serif;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.pm-root.pm-dragging {
+  cursor: grabbing;
+}
+
+.pm-world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  will-change: transform;
+}
+
+.pm-world.pm-gliding {
+  transition: transform 0.65s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+}
+
+.pm-edges {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.pm-edge {
+  stroke-width: 1;
+  opacity: 0.55;
+}
+
+.pm-edge--hub {
+  stroke-width: 2;
+  opacity: 0.85;
+}
+
+.pm-edge--explored {
+  stroke-width: 2;
+  stroke-dasharray: 4 4;
+  opacity: 0.85;
+}
+
+.pm-edge--faint {
+  opacity: 0.12;
+}
+
+/* ── Cards: the centre, the Main Page sections, opened thumbnails ── */
+.pm-card-anchor {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: visible;
+}
+
+.pm-card {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  width: 277px;
+  padding: 12px;
+  overflow: hidden;
+  transform: translate(-50%, -50%);
+  border-radius: var(--border-radius-base, 2px);
+  background-color: var(--background-color-base, #fff);
+  box-shadow:
+    0 4px 8px rgba(0, 0, 0, 0.06),
+    0 0 16px rgba(0, 0, 0, 0.06);
+  cursor: pointer;
+  animation: pm-fadein 0.18s ease-out;
+}
+
+.pm-card:focus-visible {
+  outline: 2px solid var(--color-progressive, #36c);
+  outline-offset: 2px;
+}
+
+/* Section cards: a coloured top edge, like a category pin. */
+.pm-card--hub {
+  border-top: 3px solid var(--node-color);
+}
+
+.pm-card--centre {
+  box-shadow:
+    0 0 0 2px var(--node-color),
+    0 4px 8px rgba(0, 0, 0, 0.06),
+    0 0 16px rgba(0, 0, 0, 0.06);
+}
+
+@keyframes pm-fadein {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -48%);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%);
+  }
+}
+
+.pm-card-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  max-height: 24px;
+  margin-bottom: 8px;
+  overflow: hidden;
+  font-family: var(--font-family-sans, sans-serif);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 16px;
+  color: var(--node-color);
+  white-space: nowrap;
+}
+
+.pm-card-eyebrow :deep(.cdx-icon) {
+  color: var(--node-color);
+}
+
+.pm-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.pm-card-img-wrap {
+  flex-shrink: 0;
+  width: 100%;
+  height: 138px;
+  overflow: hidden;
+  border-radius: var(--border-radius-base, 2px);
+  background-color: var(--background-color-interactive, #eaecf0);
+}
+
+.pm-card-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.pm-card-quote {
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 220px;
+  padding: 0 8px 4px;
+  overflow: hidden;
+}
+
+.pm-quote-icon {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--color-subtle, #54595d);
+}
+
+.pm-card-text {
+  font-family: var(--font-family-serif, 'Linux Libertine', Georgia, Times, serif);
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--color-base, #202122);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+.pm-readmore-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  width: 100%;
+  max-height: 42px;
+  padding-top: 6px;
+  overflow: hidden;
+}
+
+.pm-readmore {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--color-progressive, #36c);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.pm-readmore:hover {
+  text-decoration: underline;
+}
+
+/* ── Thumbnails: the bloom ── */
+.pm-thumb-anchor {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: visible;
+}
+
+/* Centred on its point; `translate` leaves `transform` free for the bloom. */
+.pm-node {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  display: block;
+  width: 100px;
+  padding: 0;
+  translate: -50% -50%;
+  overflow: hidden;
+  border: 1px solid var(--border-color-subtle, #c8ccd1);
+  border-radius: var(--border-radius-base, 2px);
+  background-color: var(--background-color-base, #fff);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.pm-node--ready {
+  animation: pm-bloom 420ms cubic-bezier(0.34, 1.2, 0.64, 1) forwards;
+}
+
+.pm-node:focus-visible {
+  outline: 2px solid var(--color-progressive, #36c);
+}
+
+.pm-node img {
+  display: block;
+  width: 100%;
+  height: 100px;
+  max-height: 100px;
+  overflow: hidden;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+/* No image: the title set large on a tint of the section's colour. */
+.pm-node-noimg {
+  box-sizing: border-box;
+  display: -webkit-box;
+  width: 100%;
+  height: 100px;
+  max-height: 100px;
+  padding: 10px 8px;
+  overflow: hidden;
+  background-color: color-mix(in srgb, var(--node-color) 10%, var(--background-color-base, #fff));
+  font-family: var(--font-family-serif, 'Linux Libertine', Georgia, Times, serif);
+  font-size: 15px;
+  line-height: 20px;
+  color: var(--color-base, #202122);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  pointer-events: none;
+}
+
+.pm-node--noimg .pm-caption {
+  visibility: hidden;
+}
+
+.pm-caption {
+  display: -webkit-box;
+  padding: 3px 4px;
+  overflow: hidden;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--color-base, #202122);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+@keyframes pm-bloom {
+  0% {
+    opacity: 0;
+    transform: scale(0.1) rotate(var(--bloom-rot, 0deg));
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.07) rotate(0deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pm-node--ready {
+    animation-duration: 1ms;
+    animation-delay: 0ms !important;
+  }
+  .pm-card {
+    animation: none;
+  }
+}
+
+/* ── Map controls (bottom right, as on a map) ── */
+.pm-controls {
+  position: absolute;
+  right: 16px;
+  bottom: 24px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  cursor: default;
+}
+
+.pm-recentre,
+.pm-zoom-ctrl {
+  border-radius: var(--border-radius-base, 2px);
+  background-color: var(--background-color-base, #fff);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+
+.pm-zoom-ctrl {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.pm-zoom-ctrl :deep(.cdx-button) {
+  border-radius: 0;
+}
+
+/* ── Zoom level looks ── */
+.pm-node-dot {
+  display: block;
+  flex-shrink: 0;
+  width: 0;
+  height: 0;
+  border-radius: 50%;
+  background-color: var(--node-color);
+  opacity: 0;
+}
+
+.pm-card-thumb-label {
+  width: 100%;
+  max-height: 0;
+  padding: 4px 6px 0;
+  overflow: hidden;
+  box-sizing: border-box;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--color-base, #202122);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  opacity: 0;
+}
+
+/*
+ * Dot labels sit centred under their dot, at most two lines — layout.ts
+ * reserves exactly this box (LABEL_MAX_W, 14px lines, 2px × 4px padding).
+ */
+.pm-card-dot-label {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 50%;
+  display: -webkit-box;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 110px;
+  padding: 2px 4px;
+  overflow: hidden;
+  border-radius: 3px;
+  background-color: var(--background-color-base, #fff);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 14px;
+  color: var(--node-color);
+  text-align: center;
+  transform: translateX(-50%);
+  opacity: 0;
+  pointer-events: none;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.pm-card--centre > .pm-card-dot-label {
+  top: calc(100% + 9px);
+}
+
+/* Zoom −1: card → compact card (eyebrow kept as a coloured bar); thumbnail → labelled dot. */
+.pm-zoom-m1 .pm-card {
+  width: 130px;
+  padding: 4px;
+}
+.pm-zoom-m1 .pm-card-eyebrow,
+.pm-zoom-m1 .pm-card-quote,
+.pm-zoom-m1 .pm-readmore-row {
+  max-height: 0;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.pm-zoom-m1 .pm-card-img-wrap {
+  height: 88px;
+}
+.pm-zoom-m1 .pm-card-thumb-label {
+  max-height: 30px;
+  opacity: 1;
+}
+.pm-zoom-m1 .pm-node,
+.pm-zoom-m2 .pm-node {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: max-content;
+  height: auto;
+  overflow: visible;
+  border-color: transparent;
+  background: transparent;
+  /* The dot is the point. */
+  translate: -50% -6px;
+}
+.pm-zoom-m1 .pm-node img,
+.pm-zoom-m2 .pm-node img,
+.pm-zoom-m1 .pm-node-noimg,
+.pm-zoom-m2 .pm-node-noimg {
+  width: 0;
+  height: 0;
+  max-height: 0;
+  padding: 0;
+  overflow: hidden;
+  opacity: 0;
+}
+.pm-zoom-m1 .pm-node-dot,
+.pm-zoom-m2 .pm-node-dot {
+  width: 12px;
+  height: 12px;
+  opacity: 1;
+}
+.pm-zoom-m1 .pm-caption {
+  box-sizing: border-box;
+  max-width: 110px;
+  padding: 2px 4px;
+  border-radius: 3px;
+  background-color: var(--background-color-base, #fff);
+  color: var(--node-color);
+  text-align: center;
+  visibility: visible;
+}
+
+/* Zoom −2: card → dot with a label; thumbnail → bare dot. */
+.pm-zoom-m2 .pm-card {
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  border-radius: 50%;
+  background-color: var(--node-color);
+  box-shadow: none;
+}
+.pm-zoom-m2 .pm-card--centre {
+  box-shadow:
+    0 0 0 3px var(--background-color-base, #fff),
+    0 0 0 5px var(--node-color);
+}
+/* Opened from a thumbnail: a hollow dot. */
+.pm-zoom-m2 .pm-card--explored {
+  background-color: var(--background-color-base, #fff);
+  box-shadow: inset 0 0 0 3px var(--node-color);
+}
+.pm-zoom-m2 .pm-card > * {
+  opacity: 0;
+  pointer-events: none;
+}
+.pm-zoom-m2 .pm-card > .pm-card-dot-label {
+  opacity: 1;
+}
+.pm-zoom-m2 .pm-caption {
+  display: none;
+}
+
+/* Shape-morph transitions while a zoom tweens. */
+.pm-zoom-morphing .pm-card {
+  transition:
+    width 0.5s cubic-bezier(0.4, 0, 0.2, 1),
+    border-radius 0.45s ease,
+    background-color 0.4s ease,
+    box-shadow 0.4s ease,
+    padding 0.4s ease;
+}
+.pm-zoom-morphing .pm-card-img-wrap {
+  transition: height 0.5s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.pm-zoom-morphing .pm-card-eyebrow,
+.pm-zoom-morphing .pm-card-quote,
+.pm-zoom-morphing .pm-readmore-row {
+  transition:
+    max-height 0.4s cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 0.3s ease;
+}
+.pm-zoom-morphing .pm-card-thumb-label {
+  transition:
+    opacity 0.35s ease,
+    max-height 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.pm-zoom-morphing .pm-card-dot-label {
+  transition: opacity 0.35s ease 0.35s;
+}
+.pm-zoom-morphing .pm-node-dot {
+  transition:
+    width 0.45s cubic-bezier(0.34, 1.1, 0.64, 1),
+    height 0.45s cubic-bezier(0.34, 1.1, 0.64, 1),
+    opacity 0.3s ease;
+}
+.pm-zoom-morphing .pm-caption,
+.pm-zoom-morphing .pm-node img {
+  transition: opacity 0.3s ease;
+}
+.pm-zoom-morphing .pm-node {
+  transition: translate 0.4s ease;
+}
+</style>
