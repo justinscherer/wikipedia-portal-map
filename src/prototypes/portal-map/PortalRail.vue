@@ -2,7 +2,8 @@
 /**
  * The left rail, as plain text: the Wikipedia logo as article pages show
  * it, then what www.wikipedia.org has besides search, written out like an
- * about page — one paragraph per module, no headings, links inline, and
+ * about page — one paragraph per module (languages, the app, a donation
+ * ask, other projects, the footer), no headings, links inline, and
  * what were buttons as [bracketed] links. (Search floats over the map; the
  * portal's vertical logo is the card in the middle of it.)
  */
@@ -70,13 +71,6 @@ const PROJECTS = [
     </p>
 
     <p>
-      Wikipedia is hosted by the
-      <a href="https://wikimediafoundation.org/">Wikimedia Foundation</a>, a non-profit organization
-      that also hosts a range of other projects. You can support our work with a donation.
-      <a class="rail__bracket" href="https://donate.wikimedia.org/">Donate now</a>
-    </p>
-
-    <p>
       Download Wikipedia for
       <a class="rail__bracket" href="https://play.google.com/store/apps/details?id=org.wikipedia"
         >Android</a
@@ -85,6 +79,13 @@ const PROJECTS = [
       <a class="rail__bracket" href="https://apps.apple.com/app/apple-store/id324715238">iOS</a>.
       Save your favorite articles to read offline, sync your reading lists across devices and
       customize your reading experience.
+    </p>
+
+    <p>
+      Wikipedia is hosted by the
+      <a href="https://wikimediafoundation.org/">Wikimedia Foundation</a>, a non-profit organization
+      that also hosts a range of other projects. You can support our work with a donation.
+      <a class="rail__bracket" href="https://donate.wikimedia.org/">Donate now</a>
     </p>
 
     <p>
