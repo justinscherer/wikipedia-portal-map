@@ -918,16 +918,18 @@ const lines = computed<Line[]>(() => {
   return out
 })
 
-/* ── Calm motion: a heartbeat wave and hover growth, never into a neighbour ── */
+/* ── Calm motion: a rolling wave and hover growth, never into a neighbour ── */
 
 /** Hovered nodes grow by up to this much (less when they're close to a neighbour). */
 const HOVER_GROWTH = 0.06
 /** The furthest a beat pushes a node from its place, in px (less when crowded). */
 const PULSE_MAX = 14
-/** One heartbeat — lub, dub, rest — slow and calm. */
-const BEAT_MS = 2400
-/** How fast each beat ripples out across the map, in px per ms. */
-const WAVE_SPEED = 0.25
+/** One swell of the rolling wave, at any one node: slow and even. */
+const WAVE_MS = 4200
+/** How fast the swells roll out across the map, in px per ms. */
+const WAVE_SPEED = 0.12
+/** How far round its loop a node goes sideways, against outward (1 = a circle). */
+const ROLL_ASPECT = 0.6
 
 /**
  * The nodes that pulse: links shown as plain dots — no card and no image
@@ -1009,23 +1011,12 @@ function drifts(n: GNode): boolean {
   return movers.value.has(n.id)
 }
 
-/** A soft bump centred at `c` (width `w`) on a 0–1 cycle, wrapping round. */
-function bump(phase: number, c: number, w: number): number {
-  let d = Math.abs(phase - c)
-  d = Math.min(d, 1 - d)
-  return Math.exp(-((d / w) ** 2))
-}
-
-/** A heartbeat over one cycle: a strong beat (lub), a softer one (dub), then rest. */
-function heartbeat(phase: number): number {
-  return bump(phase, 0, 0.05) + 0.55 * bump(phase, 0.2, 0.055)
-}
-
 /**
- * Each pulsing node's offset from its place right now. A heartbeat starts
- * from the article the reader last opened (the centre, before they open
- * any) and ripples outward; as it passes, each node is pushed away from the
- * source and settles back — lub, dub, rest.
+ * Each pulsing node's offset from its place right now. A continuous rolling
+ * wave runs out from the article the reader last opened (the centre, before
+ * they open any): like water under a swell, each node traces a slow loop —
+ * out, round, back — a little later the further it is from the source, so
+ * the swells roll outward without a beat or a rest.
  */
 const drift = shallowRef(new Map<string, Point>())
 /** 0–1: the pulse fades out while the view zooms or is dragged, and in again after. */
@@ -1055,12 +1046,18 @@ function driftFrame(now: number) {
     const dy = at.y - source.y
     const dist = Math.hypot(dx, dy)
     if (dist < 1) continue
-    // Further from the source, later in the beat: a ripple.
-    const phase = ((((now - dist / WAVE_SPEED) / BEAT_MS) % 1) + 1) % 1
+    // Further from the source, later round the loop: swells rolling outward.
+    const angle = ((now - dist / WAVE_SPEED) / WAVE_MS) * 2 * Math.PI
     // Never more than its share, so it can't reach a neighbour doing the same.
-    const a = Math.min(PULSE_MAX, share) * env * envelope * heartbeat(phase)
+    const a = Math.min(PULSE_MAX, share) * env * envelope
     if (a < 0.01) continue
-    next.set(n.id, { x: (dx / dist) * Math.min(a, share), y: (dy / dist) * Math.min(a, share) })
+    // Round an ellipse: outward along the line from the source, less sideways.
+    // Never more than `a` from its place, so never more than its share.
+    const out = Math.cos(angle) * a
+    const side = Math.sin(angle) * a * ROLL_ASPECT
+    const ux = dx / dist
+    const uy = dy / dist
+    next.set(n.id, { x: ux * out - uy * side, y: uy * out + ux * side })
   }
   drift.value = next
 }
