@@ -1,15 +1,15 @@
 <script setup lang="ts">
 /**
- * The left rail: what www.wikipedia.org has besides its logo and search —
- * the languages, a donation ask, the app, the other Wikimedia projects and
- * the footer. (The logo is the card in the middle of the map; search floats
- * over the map.)
+ * The left rail: the Wikipedia logo as article pages show it, then what
+ * www.wikipedia.org has besides search — the languages, a donation ask, the
+ * app, the other Wikimedia projects and the footer. (Search floats over the
+ * map; the portal's vertical logo is the card in the middle of it.)
  */
-import { onBeforeUnmount, reactive, ref } from 'vue'
-import { CdxButton, CdxIcon } from '@wikimedia/codex'
-import { cdxIconCollapse, cdxIconExpand, cdxIconHeart } from '@wikimedia/codex-icons'
+import { onBeforeUnmount, reactive } from 'vue'
+import { CdxIcon } from '@wikimedia/codex'
+import { cdxIconHeart } from '@wikimedia/codex-icons'
 
-import { MORE_LANGUAGES, TOP_LANGUAGES, fetchArticleCount, formatCount } from './languages'
+import { ALL_LANGUAGES_URL, TOP_LANGUAGES, fetchArticleCount, formatCount } from './languages'
 
 const base = import.meta.env.BASE_URL
 const asset = (file: string) => `${base}portal/${file}`
@@ -23,8 +23,6 @@ for (const l of TOP_LANGUAGES) {
   })
 }
 onBeforeUnmount(() => abort.abort())
-
-const moreLanguages = ref(false)
 
 const SISTERS = [
   {
@@ -104,8 +102,31 @@ const SISTERS = [
 
 <template>
   <aside class="rail" aria-label="Wikipedia">
+    <header class="rail__head">
+      <a class="rail__logo" href="https://en.wikipedia.org/wiki/Main_Page" aria-label="Wikipedia">
+        <img class="rail__logo-icon" :src="asset('enwiki-25.svg')" width="50" height="50" alt="" />
+        <span class="rail__logo-words">
+          <img
+            class="rail__wordmark"
+            :src="asset('wikipedia-wordmark-en-25.svg')"
+            width="120"
+            height="18"
+            alt="Wikipedia"
+          />
+          <img
+            class="rail__tagline"
+            :src="asset('wikipedia-tagline-en-25.svg')"
+            width="117"
+            height="13"
+            alt="The Free Encyclopedia"
+          />
+        </span>
+      </a>
+    </header>
+
     <div class="rail__scroll">
-      <section class="rail__section" aria-label="Read Wikipedia in your language">
+      <section class="rail__section" aria-labelledby="rail-langs">
+        <h2 id="rail-langs" class="rail__heading">Read Wikipedia in your language</h2>
         <ul class="rail__langs">
           <li v-for="l in TOP_LANGUAGES" :key="l.code">
             <a
@@ -121,20 +142,12 @@ const SISTERS = [
             </a>
           </li>
         </ul>
-        <ul v-if="moreLanguages" class="rail__more-langs">
-          <li v-for="l in MORE_LANGUAGES" :key="l.code">
-            <a :href="`https://${l.code}.wikipedia.org/`" :lang="l.code" :title="l.english">
-              {{ l.name }}
-            </a>
-          </li>
-          <li>
-            <a href="https://meta.wikimedia.org/wiki/List_of_Wikipedias">All languages…</a>
-          </li>
-        </ul>
-        <CdxButton class="rail__toggle" weight="quiet" @click="moreLanguages = !moreLanguages">
-          <CdxIcon :icon="moreLanguages ? cdxIconCollapse : cdxIconExpand" />
-          {{ moreLanguages ? 'Fewer languages' : 'More languages' }}
-        </CdxButton>
+        <a
+          class="rail__more cdx-button cdx-button--fake-button cdx-button--fake-button--enabled cdx-button--action-progressive cdx-button--weight-quiet"
+          :href="ALL_LANGUAGES_URL"
+        >
+          More languages
+        </a>
       </section>
 
       <section class="rail__section" aria-labelledby="rail-donate">
@@ -211,7 +224,43 @@ const SISTERS = [
   overscroll-behavior: contain;
   background-color: var(--background-color-base);
   box-shadow: var(--box-shadow-drop-medium);
+  border-right: var(--border-width-base) var(--border-style-base) var(--border-color-subtle);
   color: var(--color-base);
+}
+
+.rail__head {
+  padding: var(--spacing-100) var(--spacing-100) var(--spacing-75);
+  border-bottom: var(--border-width-base) var(--border-style-base) var(--border-color-subtle);
+}
+
+.rail__logo {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-50);
+  text-decoration: none;
+}
+
+.rail__logo-icon {
+  display: block;
+  width: 50px;
+  height: 50px;
+}
+
+.rail__logo-words {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.rail__wordmark,
+.rail__tagline {
+  display: block;
+  height: auto;
+}
+
+[data-theme='dark'] .rail__wordmark,
+[data-theme='dark'] .rail__tagline {
+  filter: invert(1) hue-rotate(180deg);
 }
 
 /* The whole rail scrolls. */
@@ -221,10 +270,7 @@ const SISTERS = [
 
 .rail__section {
   padding: var(--spacing-100);
-}
-
-.rail__section:first-child {
-  padding-top: var(--spacing-150);
+  border-bottom: var(--border-width-base) var(--border-style-base) var(--border-color-subtle);
 }
 
 .rail__donate {
@@ -274,17 +320,7 @@ const SISTERS = [
   color: var(--color-subtle);
 }
 
-.rail__more-langs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--spacing-25) var(--spacing-75);
-  margin: var(--spacing-75) 0 var(--spacing-50);
-  padding: 0;
-  list-style: none;
-  font-size: var(--font-size-small);
-}
-
-.rail__toggle {
+.rail__more {
   margin-left: calc(-1 * var(--spacing-50));
 }
 

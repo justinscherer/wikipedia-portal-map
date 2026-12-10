@@ -2,7 +2,7 @@
 /**
  * The map's key, floating in its bottom-left corner. Collapsed it's a small
  * button showing the section colours; open, it lists today's Main Page
- * sections, and choosing one flies the map there.
+ * sections by name, each in its colour, and choosing one flies the map there.
  */
 import { ref } from 'vue'
 import { CdxButton, CdxIcon } from '@wikimedia/codex'
@@ -32,10 +32,9 @@ const count = (n: number) => `${n} ${n === 1 ? 'article' : 'articles'}`
           <button
             type="button"
             class="legend__item"
-            :style="{ '--key-text': s.tone.text, '--key-bg': s.tone.bg, '--key-line': s.tone.line }"
+            :style="{ '--key-text': s.tone.text }"
             @click="emit('section', s.id)"
           >
-            <span class="legend__icon"><CdxIcon :icon="s.icon" size="small" /></span>
             <span class="legend__text">
               <span class="legend__label">{{ s.label }}</span>
               <span class="legend__hub">{{ s.hub }} · {{ count(s.links.length + 1) }}</span>
@@ -154,23 +153,6 @@ const count = (n: number) => `${n} ${n === 1 ? 'article' : 'articles'}`
 .legend__item:focus-visible {
   outline: var(--border-width-thick) var(--border-style-base)
     var(--outline-color-progressive--focus);
-}
-
-.legend__icon {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  box-sizing: border-box;
-  border: var(--border-width-thick) var(--border-style-base) var(--key-line);
-  border-radius: var(--border-radius-circle);
-  background-color: var(--key-bg);
-}
-
-.legend__icon :deep(.cdx-icon) {
-  color: var(--key-text);
 }
 
 .legend__text {
