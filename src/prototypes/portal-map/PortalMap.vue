@@ -918,18 +918,15 @@ const lines = computed<Line[]>(() => {
   return out
 })
 
-/* ── Calm motion: a rolling wave and hover growth, never into a neighbour ── */
+/* ── Calm motion: a slow stellar drift and hover growth, never into a neighbour ── */
 
 /** Hovered nodes grow by up to this much (less when they're close to a neighbour). */
 const HOVER_GROWTH = 0.06
-/** The furthest a beat pushes a node from its place, in px (less when crowded). */
+/** The furthest a node wanders from its place, in px (less when crowded). */
 const PULSE_MAX = 14
-/** One swell of the rolling wave, at any one node: slow and even. */
-const WAVE_MS = 4200
-/** How fast the swells roll out across the map, in px per ms. */
-const WAVE_SPEED = 0.12
-/** How far round its loop a node goes sideways, against outward (1 = a circle). */
-const ROLL_ASPECT = 0.6
+/** A node's path is made of waves this slow and slower (their periods, in ms). */
+const WANDER_MIN_MS = 14000
+const WANDER_MAX_MS = 40000
 
 /**
  * The nodes that pulse: links shown as plain dots — no card and no image
@@ -1012,11 +1009,36 @@ function drifts(n: GNode): boolean {
 }
 
 /**
- * Each pulsing node's offset from its place right now. A continuous rolling
- * wave runs out from the article the reader last opened (the centre, before
- * they open any): like water under a swell, each node traces a slow loop —
- * out, round, back — a little later the further it is from the source, so
- * the swells roll outward without a beat or a rest.
+ * A node's own wandering path: three slow waves per axis, each with its own
+ * period (between WANDER_MIN_MS and WANDER_MAX_MS) and starting point, all
+ * from its id. Periods that don't line up make a path that never quite
+ * repeats — like a star drifting across the sky.
+ */
+interface Wander {
+  x: { w: number; f: number; p: number }[]
+  y: { w: number; f: number; p: number }[]
+}
+const wanders = new Map<string, Wander>()
+function wanderOf(id: string): Wander {
+  let path = wanders.get(id)
+  if (path) return path
+  let h = 2166136261
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619)
+  const random = seededRandom(h)
+  const waves = () =>
+    [0.55, 0.3, 0.15].map((w) => ({
+      w,
+      f: (2 * Math.PI) / (WANDER_MIN_MS + random() * (WANDER_MAX_MS - WANDER_MIN_MS)),
+      p: random() * 2 * Math.PI,
+    }))
+  path = { x: waves(), y: waves() }
+  wanders.set(id, path)
+  return path
+}
+
+/**
+ * Each wandering node's offset from its place right now: where it is along
+ * its own slow path, kept within a circle the size of its share.
  */
 const drift = shallowRef(new Map<string, Point>())
 /** 0–1: the pulse fades out while the view zooms or is dragged, and in again after. */
@@ -1029,8 +1051,6 @@ function driftFrame(now: number) {
   driftRaf = requestAnimationFrame(driftFrame)
   envelope += ((zooming || dragging.value ? 0 : 1) - envelope) * 0.04
   const layout = layouts.value[-zoom.value]
-  const lastFocus = focused.value[focused.value.length - 1]
-  const source = (lastFocus && layout.points.get(nodeId(lastFocus))) || { x: 0, y: 0 }
   const next = new Map<string, Point>()
   for (const n of nodes.value) {
     const at = layout.points.get(n.id)
@@ -1042,22 +1062,21 @@ function driftFrame(now: number) {
     const env = was + (want - was) * (want ? 0.05 : 0.35)
     nodeEnvelope.set(n.id, env)
     if (!at || env * envelope < 0.002) continue
-    const dx = at.x - source.x
-    const dy = at.y - source.y
-    const dist = Math.hypot(dx, dy)
-    if (dist < 1) continue
-    // Further from the source, later round the loop: swells rolling outward.
-    const angle = ((now - dist / WAVE_SPEED) / WAVE_MS) * 2 * Math.PI
     // Never more than its share, so it can't reach a neighbour doing the same.
     const a = Math.min(PULSE_MAX, share) * env * envelope
     if (a < 0.01) continue
-    // Round an ellipse: outward along the line from the source, less sideways.
-    // Never more than `a` from its place, so never more than its share.
-    const out = Math.cos(angle) * a
-    const side = Math.sin(angle) * a * ROLL_ASPECT
-    const ux = dx / dist
-    const uy = dy / dist
-    next.set(n.id, { x: ux * out - uy * side, y: uy * out + ux * side })
+    const path = wanderOf(n.id)
+    let x = 0
+    let y = 0
+    for (const k of path.x) x += k.w * Math.sin(k.f * now + k.p)
+    for (const k of path.y) y += k.w * Math.sin(k.f * now + k.p)
+    // Each axis is within ±1; keep the point within the unit circle too.
+    const m = Math.hypot(x, y)
+    if (m > 1) {
+      x /= m
+      y /= m
+    }
+    next.set(n.id, { x: x * a, y: y * a })
   }
   drift.value = next
 }
