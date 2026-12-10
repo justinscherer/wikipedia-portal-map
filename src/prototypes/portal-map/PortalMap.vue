@@ -13,7 +13,7 @@
  * "Read more" opens the article. Drag or scroll to pan; pinch, ctrl + scroll
  * or the buttons step between three zoom levels (cards → compact → dots).
  */
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { CdxIcon } from '@wikimedia/codex'
 import { cdxIconQuotes, cdxIconSearch } from '@wikimedia/codex-icons'
 import type { Icon } from '@wikimedia/codex-icons'
@@ -767,12 +767,16 @@ interface Drawn {
   x: number
   y: number
 }
-const placed = computed(() =>
-  nodes.value
+const placed = computed(() => {
+  const offsets = drift.value
+  return nodes.value
     .map((node) => ({ node, at: pointOf(node.id) }))
     .filter((d): d is { node: GNode; at: Point } => !!d.at)
-    .map(({ node, at }) => ({ node, x: at.x, y: at.y })),
-)
+    .map(({ node, at }) => {
+      const off = offsets.get(node.id)
+      return { node, x: at.x + (off?.x ?? 0), y: at.y + (off?.y ?? 0) }
+    })
+})
 const placedById = computed(() => new Map(placed.value.map((d) => [d.node.id, d])))
 const cards = computed<Drawn[]>(() => placed.value.filter((d) => d.node.kind !== 'thumb'))
 const thumbs = computed<Drawn[]>(() => placed.value.filter((d) => d.node.kind === 'thumb'))
@@ -795,6 +799,7 @@ function bloomFrom(d: Drawn) {
     '--from-x': `${p ? p.x - d.x : 0}px`,
     '--from-y': `${p ? p.y - d.y : 0}px`,
     '--node-delay': `${d.node.delay}ms`,
+    '--hover-scale': d.node.bloomed ? hoverScale(d.node.id) : 1,
     animationDelay: `${d.node.delay}ms`,
   }
 }
@@ -804,6 +809,7 @@ function cardStyle(n: GNode) {
   const delay = n.eyebrow && n.parent ? `${n.delay + 450}ms` : '0ms'
   return {
     '--node-delay': delay,
+    '--hover-scale': n.arriving ? 1 : hoverScale(n.id),
     animationDelay: delay,
     // An opened thumbnail travels to its card's spot from where it was.
     ...(n.morph ? { '--from-x': `${n.morph.x}px`, '--from-y': `${n.morph.y}px` } : {}),
@@ -836,53 +842,203 @@ interface Line {
   grow?: number
 }
 
-/** Explore's `redrawAllLines` rules. */
-const lines = computed<Line[]>(() => {
-  const out: Line[] = []
-  const add = (key: string, a: Drawn, b: Drawn, kind: Line['kind'], color: string, grow?: number) =>
-    out.push({ key, x1: a.x, y1: a.y, x2: b.x, y2: b.y, kind, color, grow })
-  const connected = (a: GNode, b: GNode) => connections.value.has(edgeKey(a.title, b.title))
-  const at = placedById.value
-  const cs = cards.value
-  const ts = thumbs.value.filter((d) => d.node.bloomed)
+interface LinePair {
+  key: string
+  a: string
+  b: string
+  kind: Line['kind']
+  grow?: number
+}
 
-  // A card → the thumbnails it bloomed, in its section's colour — drawn out
-  // with its thumbnail, from the moment it's shown.
-  for (const t of thumbs.value) {
-    if (!t.node.ready) continue
-    const p = t.node.parent ? at.get(t.node.parent) : undefined
-    if (p) add(`b-${t.node.id}`, p, t, 'link', BLUE, t.node.delay)
+/**
+ * Which nodes are joined, by Explore's `redrawAllLines` rules. Worked out
+ * only when the graph changes — not as nodes drift (see `lines`).
+ */
+const linePairs = computed<LinePair[]>(() => {
+  const out: LinePair[] = []
+  const add = (key: string, a: GNode, b: GNode, kind: Line['kind'], grow?: number) =>
+    out.push({ key, a: a.id, b: b.id, kind, grow })
+  const connected = (a: GNode, b: GNode) => connections.value.has(edgeKey(a.title, b.title))
+  const onMap = layouts.value[0].points
+  const shown = nodes.value.filter((n) => onMap.has(n.id))
+  const byId = new Map(shown.map((n) => [n.id, n]))
+  const cs = shown.filter((n) => n.kind !== 'thumb')
+  const allThumbs = shown.filter((n) => n.kind === 'thumb')
+  const ts = allThumbs.filter((n) => n.bloomed)
+
+  // A card → the thumbnails it bloomed — drawn out with its thumbnail, from the moment it's shown.
+  for (const t of allThumbs) {
+    if (!t.ready) continue
+    const p = t.parent ? byId.get(t.parent) : undefined
+    if (p) add(`b-${t.id}`, p, t, 'link', t.delay)
   }
   // Thumbnail ↔ thumbnail that link to each other on Wikipedia.
   for (let i = 0; i < ts.length; i++)
     for (let j = i + 1; j < ts.length; j++)
-      if (connected(ts[i].node, ts[j].node))
-        add(`t-${ts[i].node.id}-${ts[j].node.id}`, ts[i], ts[j], 'faint', BLUE)
+      if (connected(ts[i], ts[j])) add(`t-${ts[i].id}-${ts[j].id}`, ts[i], ts[j], 'faint')
   // A card ↔ another card's thumbnail it links to.
   for (const t of ts)
     for (const c of cs)
-      if (c.node.id !== t.node.parent && connected(t.node, c.node))
-        add(`x-${c.node.id}-${t.node.id}`, c, t, 'faint', BLUE)
+      if (c.id !== t.parent && connected(t, c)) add(`x-${c.id}-${t.id}`, c, t, 'faint')
   // The centre → each section's card; an opened card from the card it bloomed from.
   for (const c of cs) {
-    if (!c.node.parent) continue
-    const p = at.get(c.node.parent)
+    const p = c.parent ? byId.get(c.parent) : undefined
     if (!p) continue
-    if (c.node.eyebrow) add(`h-${c.node.id}`, p, c, 'hub', BLUE, c.node.delay)
+    if (c.eyebrow) add(`h-${c.id}`, p, c, 'hub', c.delay)
     // Already drawn as the thumbnail's line: it just turns dashed, no redraw.
-    else add(`e-${c.node.id}`, p, c, 'explored', BLUE)
+    else add(`e-${c.id}`, p, c, 'explored')
   }
   // Card ↔ card that link to each other.
   for (let i = 0; i < cs.length; i++)
     for (let j = i + 1; j < cs.length; j++)
-      if (
-        connected(cs[i].node, cs[j].node) &&
-        cs[i].node.parent !== cs[j].node.id &&
-        cs[j].node.parent !== cs[i].node.id
-      )
-        add(`c-${cs[i].node.id}-${cs[j].node.id}`, cs[i], cs[j], 'faint', BLUE)
+      if (connected(cs[i], cs[j]) && cs[i].parent !== cs[j].id && cs[j].parent !== cs[i].id)
+        add(`c-${cs[i].id}-${cs[j].id}`, cs[i], cs[j], 'faint')
   return out
 })
+
+/** The lines where their nodes are right now (drift included). */
+const lines = computed<Line[]>(() => {
+  const at = placedById.value
+  const out: Line[] = []
+  for (const p of linePairs.value) {
+    const a = at.get(p.a)
+    const b = at.get(p.b)
+    if (!a || !b) continue
+    out.push({
+      key: p.key,
+      x1: a.x,
+      y1: a.y,
+      x2: b.x,
+      y2: b.y,
+      kind: p.kind,
+      color: BLUE,
+      grow: p.grow,
+    })
+  }
+  return out
+})
+
+/* ── Calm motion: hover growth and a gentle drift, never into a neighbour ── */
+
+/** Hovered nodes grow by up to this much (less when they're close to a neighbour). */
+const HOVER_GROWTH = 0.06
+/** The furthest a drifting node strays from its place, in px. */
+const DRIFT_MAX = 4
+/** Each drift wave takes this long, give or take, so the motion is slow. */
+const DRIFT_PERIOD_MS = 11000
+
+/**
+ * Each node's share of the space round it, at the current zoom: half the
+ * distance to its nearest neighbour, less 1px. Neighbours split every gap,
+ * so as long as each node keeps its movement inside its share, two can
+ * never touch. A node's drift and its hover growth each get half its share.
+ */
+const shares = computed(() => {
+  const rects = [...layouts.value[-zoom.value].rects.entries()]
+  const out = new Map<string, number>()
+  for (const [id, r] of rects) {
+    let d = Infinity
+    for (const [other, o] of rects) {
+      if (other === id) continue
+      const dx = Math.max(0, o.x - (r.x + r.w), r.x - (o.x + o.w))
+      const dy = Math.max(0, o.y - (r.y + r.h), r.y - (o.y + o.h))
+      d = Math.min(d, Math.hypot(dx, dy))
+    }
+    out.set(id, Math.max(0, (Number.isFinite(d) ? d : 40) / 2 - 1))
+  }
+  return out
+})
+
+/** How much a node grows when hovered, so its edge moves at most half its share. */
+function hoverScale(id: string): number {
+  const r = layouts.value[-zoom.value].rects.get(id)
+  if (!r) return 1
+  const half = Math.max(r.w, r.h) / 2
+  const grow = Math.min(HOVER_GROWTH * half, (shares.value.get(id) ?? 0) / 2)
+  return 1 + grow / half
+}
+
+const hovered = ref<string | null>(null)
+function onHover(node: GNode, on: boolean) {
+  if (on) {
+    hovered.value = node.id
+    prefetch(node)
+  } else if (hovered.value === node.id) hovered.value = null
+}
+
+/** The reader's trail stays still: the centre and every article they've opened. */
+const stillIds = computed(() => new Set([centreId, ...focused.value.map(nodeId)]))
+
+/** Nodes that drift: settled thumbnails and section cards, off the trail. */
+function drifts(n: GNode): boolean {
+  if (stillIds.value.has(n.id)) return false
+  return n.kind === 'thumb' ? n.bloomed : !!n.eyebrow && !n.arriving
+}
+
+/** A node's own slow, uneven sway: two waves per axis, its phases from its id. */
+function swayParams(id: string): number[] {
+  let h = 2166136261
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619)
+  const random = seededRandom(h)
+  return Array.from({ length: 8 }, () => random())
+}
+const sways = new Map<string, number[]>()
+
+/** Each drifting node's offset from its place right now. */
+const drift = shallowRef(new Map<string, Point>())
+/** 0–1: drift fades out while the view zooms, and in again after. */
+let envelope = 0
+let driftRaf = 0
+let lastDrift = 0
+
+function driftFrame(now: number) {
+  driftRaf = requestAnimationFrame(driftFrame)
+  if (now - lastDrift < 33) return // ~30 fps is plenty for something this slow
+  lastDrift = now
+  envelope += ((zooming || dragging.value ? 0 : 1) - envelope) * 0.05
+  const t = (now / DRIFT_PERIOD_MS) * 2 * Math.PI
+  const prev = drift.value
+  const next = new Map<string, Point>()
+  for (const n of nodes.value) {
+    const cap = Math.min(DRIFT_MAX, (shares.value.get(n.id) ?? 0) / 2)
+    const was = prev.get(n.id)
+    let tx = 0
+    let ty = 0
+    if (drifts(n) && hovered.value !== n.id && cap > 0) {
+      let p = sways.get(n.id)
+      if (!p) sways.set(n.id, (p = swayParams(n.id)))
+      const a = cap * envelope
+      const f1 = 0.7 + p[0] * 0.6
+      const f2 = 1.3 + p[1] * 0.8
+      tx = a * (0.65 * Math.sin(t * f1 + p[2] * 6.28) + 0.35 * Math.sin(t * f2 + p[3] * 6.28))
+      ty =
+        a *
+        (0.65 * Math.cos(t * f1 * 0.9 + p[4] * 6.28) + 0.35 * Math.sin(t * f2 * 1.1 + p[5] * 6.28))
+      // Inside a circle of radius `a`, not just a square.
+      const m = Math.hypot(tx, ty)
+      if (m > a) {
+        tx *= a / m
+        ty *= a / m
+      }
+    }
+    // Ease toward it (a hovered node settles back rather than stopping dead)…
+    let x = (was?.x ?? 0) + (tx - (was?.x ?? 0)) * 0.12
+    let y = (was?.y ?? 0) + (ty - (was?.y ?? 0)) * 0.12
+    // …but never outside its share, even the moment a neighbour lands close by.
+    const m = Math.hypot(x, y)
+    if (m > cap) {
+      x = m ? (x * cap) / m : 0
+      y = m ? (y * cap) / m : 0
+    }
+    if (Math.abs(x) > 0.01 || Math.abs(y) > 0.01) next.set(n.id, { x, y })
+  }
+  drift.value = next
+}
+
+onMounted(() => {
+  if (!reducedMotion) driftRaf = requestAnimationFrame(driftFrame)
+})
+onBeforeUnmount(() => cancelAnimationFrame(driftRaf))
 
 const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
 </script>
@@ -935,7 +1091,8 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
           :style="bloomFrom(t)"
           :aria-label="`Open ${t.node.title}`"
           @click="open(t.node)"
-          @pointerenter="prefetch(t.node)"
+          @pointerenter="onHover(t.node, true)"
+          @pointerleave="onHover(t.node, false)"
           @focus="prefetch(t.node)"
           @animationend.self="t.node.bloomed = true"
         >
@@ -977,7 +1134,8 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
           :aria-label="isLogo(card.node) ? 'Wikipedia — show the whole map' : card.node.title"
           :style="cardStyle(card.node)"
           @click="onCardClick(card.node)"
-          @pointerenter="prefetch(card.node)"
+          @pointerenter="onHover(card.node, true)"
+          @pointerleave="onHover(card.node, false)"
           @focus="prefetch(card.node)"
           @keydown.enter.self="onCardClick(card.node)"
         >
@@ -1182,7 +1340,8 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   width: 277px;
   padding: 12px;
   overflow: hidden;
-  transform: translate(-50%, -50%);
+  /* Centred on its point by `translate`, leaving `scale` (hover) and `transform` (animations) free. */
+  translate: -50% -50%;
   /* Flat and square: a plain border, no shadow. */
   border: var(--border-width-base) var(--border-style-base) var(--border-color-base);
   border-radius: 0;
@@ -1275,10 +1434,10 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
 
 @keyframes pm-dot-travel {
   from {
-    transform: translate(-50%, -50%) translate(var(--from-x, 0), var(--from-y, 0));
+    transform: translate(var(--from-x, 0), var(--from-y, 0));
   }
   to {
-    transform: translate(-50%, -50%);
+    transform: none;
   }
 }
 
@@ -1289,11 +1448,11 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
 @keyframes pm-card-appear {
   from {
     opacity: 0;
-    transform: translate(-50%, -50%) scale(0.97);
+    transform: scale(0.97);
   }
   to {
     opacity: 1;
-    transform: translate(-50%, -50%);
+    transform: none;
   }
 }
 
@@ -1321,11 +1480,11 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
 @keyframes pm-fadein {
   from {
     opacity: 0;
-    transform: translate(-50%, -48%);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
-    transform: translate(-50%, -50%);
+    transform: none;
   }
 }
 
@@ -1456,7 +1615,21 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
 .pm-node {
   transition:
     border-color 400ms ease,
-    background-color 400ms ease;
+    background-color 400ms ease,
+    scale 350ms ease;
+}
+
+/*
+ * Hover: a node grows a little — by --hover-scale, worked out from how much
+ * room it has, so it never touches a neighbour.
+ */
+.pm-node:hover,
+.pm-card:hover {
+  scale: var(--hover-scale, 1);
+}
+
+.pm-card {
+  transition: scale 350ms ease;
 }
 
 .pm-node img,
