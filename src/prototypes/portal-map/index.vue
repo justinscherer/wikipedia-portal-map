@@ -21,6 +21,7 @@ import { CdxProgressBar } from '@wikimedia/codex'
 import Search from '@/components/Search.vue'
 import type { SearchSubmitPayload } from '@/components/Search.vue'
 import { globalTheme } from '@/theme'
+import LinksList from './LinksList.vue'
 import MapLegend from './MapLegend.vue'
 import PortalMap from './PortalMap.vue'
 import PortalRail from './PortalRail.vue'
@@ -35,6 +36,8 @@ const article = computed(() => {
 
 const map = ref<InstanceType<typeof PortalMap> | null>(null)
 const loading = ref(false)
+/** The "Links only" list is showing in place of the map. */
+const linksOnly = ref(false)
 
 function setArticle(title: string | undefined) {
   const query = { ...route.query }
@@ -54,6 +57,8 @@ function onSubmit(payload: SearchSubmitPayload) {
 }
 
 async function onSection(id: string) {
+  // The key flies the map, so bring the map back first.
+  linksOnly.value = false
   if (article.value) {
     await setArticle(undefined)
     await nextTick()
@@ -84,7 +89,11 @@ async function onSection(id: string) {
           Back to today's Main Page
         </button>
       </div>
-      <MapLegend @section="onSection" />
+      <!-- "Links only": the map wiped away for a plain list of its links. -->
+      <Transition name="wipe">
+        <LinksList v-if="linksOnly" :pairs="map?.linkPairs ?? []" />
+      </Transition>
+      <MapLegend :links-only="linksOnly" @section="onSection" @links="linksOnly = !linksOnly" />
     </main>
   </div>
 </template>
@@ -152,6 +161,29 @@ async function onSection(id: string) {
 
 .portal__back::after {
   content: ']';
+}
+
+/* The list wipes across the map from the left, and back again. */
+.wipe-enter-active,
+.wipe-leave-active {
+  transition: clip-path 500ms cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+.wipe-enter-from,
+.wipe-leave-to {
+  clip-path: inset(0 100% 0 0);
+}
+
+.wipe-enter-to,
+.wipe-leave-from {
+  clip-path: inset(0 0 0 0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wipe-enter-active,
+  .wipe-leave-active {
+    transition: none;
+  }
 }
 
 .portal__progress {

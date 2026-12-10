@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /**
  * The map's key, floating in its bottom-left corner: a plain Key link
+ * (and beside it "Links only", which swaps the map for a list)
  * that opens a flat box listing today's Main Page sections as links;
  * choosing one flies the map there.
  */
@@ -8,9 +9,16 @@ import { ref } from 'vue'
 
 import { MAIN_PAGE_DATE, SECTIONS } from './mainPage'
 
+const props = defineProps<{
+  /** The "Links only" list is showing instead of the map. */
+  linksOnly?: boolean
+}>()
+
 const emit = defineEmits<{
   /** Fly to a Main Page section. */
   section: [id: string]
+  /** Switch between the map and the "Links only" list. */
+  links: []
 }>()
 
 const open = ref(false)
@@ -31,15 +39,25 @@ const count = (n: number) => `${n} ${n === 1 ? 'article' : 'articles'}`
         </li>
       </ul>
     </div>
-    <button
-      type="button"
-      class="legend__toggle"
-      :aria-expanded="open"
-      aria-controls="map-legend"
-      @click="open = !open"
-    >
-      {{ open ? 'Hide key' : 'Key' }}
-    </button>
+    <div class="legend__buttons">
+      <button
+        type="button"
+        class="legend__toggle"
+        :aria-expanded="open"
+        aria-controls="map-legend"
+        @click="open = !open"
+      >
+        {{ open ? 'Hide key' : 'Key' }}
+      </button>
+      <button
+        type="button"
+        class="legend__toggle"
+        :aria-pressed="!!props.linksOnly"
+        @click="emit('links')"
+      >
+        {{ props.linksOnly ? 'Show map' : 'Links only' }}
+      </button>
+    </div>
   </div>
 </template>
 
@@ -49,7 +67,7 @@ const count = (n: number) => `${n} ${n === 1 ? 'article' : 'articles'}`
   position: absolute;
   bottom: var(--spacing-150);
   left: var(--spacing-100);
-  z-index: 3;
+  z-index: 6;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -60,6 +78,11 @@ const count = (n: number) => `${n} ${n === 1 ? 'article' : 'articles'}`
   line-height: var(--line-height-small);
   color: var(--color-base);
   cursor: default;
+}
+
+.legend__buttons {
+  display: flex;
+  gap: var(--spacing-50);
 }
 
 .legend__panel,

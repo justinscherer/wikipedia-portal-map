@@ -40,6 +40,8 @@ import {
   type Zoom,
 } from './layout'
 import { SECTIONS, WELCOME, type MainPageSection } from './mainPage'
+import { rabbitHoleHref } from './rabbitHoles'
+import type { LinkPair } from './wikidata'
 
 const props = defineProps<{
   /** Centre the map on this article instead of the Main Page. */
@@ -51,14 +53,6 @@ const emit = defineEmits<{
   loading: [loading: boolean]
 }>()
 
-/**
- * "Read more" opens the article in the rabbit holes prototype, with its
- * trail on and holding what the reader explored here. Override with
- * VITE_RABBITHOLES_URL (e.g. a local rabbitholes dev server).
- */
-const RABBITHOLES_URL =
-  (import.meta.env.VITE_RABBITHOLES_URL as string | undefined) ??
-  'https://justinscherer.github.io/rabbitholes/rabbit-hole-path'
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
 /* ── Graph data ─────────────────────────────────────────────── */
@@ -519,11 +513,7 @@ function noteFocus(node: GNode) {
 function articleHref(title: string): string {
   const at = focused.value.indexOf(title)
   const trail = at >= 0 ? focused.value.slice(0, at + 1) : [...focused.value, title]
-  const params = new URLSearchParams({
-    article: title.replace(/ /g, '_'),
-    trail: trail.map((t) => t.replace(/ /g, '_')).join('|'),
-  })
-  return `${RABBITHOLES_URL}?${params}`
+  return rabbitHoleHref(title, trail)
 }
 
 /** The reader has panned or zoomed since opening a node: leave the view alone. */
@@ -641,7 +631,21 @@ function goToSection(id: string): boolean {
   return s ? goTo(s.hub) : false
 }
 
-defineExpose({ goTo, goToSection, recentre })
+/**
+ * Every link on the map as a pair: the article it bloomed from, and it —
+ * in the order they joined the map. (For the "Links only" list.)
+ */
+const linkPairs = computed<LinkPair[]>(() => {
+  const byId = nodeById.value
+  const out: LinkPair[] = []
+  for (const n of nodes.value) {
+    const parent = n.parent ? byId.get(n.parent) : undefined
+    if (parent) out.push({ from: parent.title, to: n.title })
+  }
+  return out
+})
+
+defineExpose({ goTo, goToSection, recentre, linkPairs })
 
 /* Pointer pan (6px threshold, click after a drag is swallowed) and pinch to step zoom. */
 const pointers = new Map<number, Point>()
