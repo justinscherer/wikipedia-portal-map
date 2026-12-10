@@ -252,13 +252,11 @@ const SISTERS = [
   overscroll-behavior: contain;
   background-color: var(--background-color-base);
   box-shadow: var(--box-shadow-drop-medium);
-  border-right: var(--border-width-base) var(--border-style-base) var(--border-color-subtle);
   color: var(--color-base);
 }
 
 .rail__head {
   padding: var(--spacing-100) var(--spacing-100) var(--spacing-75);
-  border-bottom: var(--border-width-base) var(--border-style-base) var(--border-color-subtle);
 }
 
 .rail__logo {
@@ -298,7 +296,6 @@ const SISTERS = [
 
 .rail__section {
   padding: var(--spacing-100);
-  border-bottom: var(--border-width-base) var(--border-style-base) var(--border-color-subtle);
 }
 
 .rail__donate {

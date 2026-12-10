@@ -96,8 +96,10 @@ interface GNode {
   due: number
   /** Animation delay once it's shown: what's left of `due` by then. */
   delay: number
-  /** An opened thumbnail: where it was, relative to where its card is, so the card grows out of it. */
+  /** An opened thumbnail: where it was, relative to where its card is (it travels there as a dot). */
   morph?: Point
+  /** An opened thumbnail still on its way to its card's spot: drawn as a dot until it stops. */
+  arriving?: boolean
   /** Cards: their own links' bloom. */
   bloom: 'none' | 'loading' | 'done'
 }
@@ -151,6 +153,8 @@ const openedAt = performance.now()
 const BLOOM_STAGGER = 80
 /** Section cards: gap between their lines from the centre. */
 const HUB_STAGGER = 140
+/** An opened thumbnail's trip to its card's spot, and the view's zoom or glide with it. */
+const ARRIVE_MS = 700
 /** When the Main Page's first link appears. */
 const BLOOM_START = 1300
 
@@ -324,6 +328,9 @@ function expand(node: GNode) {
   history.value.push({ type: 'expand', id: node.id, from: node.parent })
   const after = layouts.value[z].points.get(node.id)
   if (before && after) node.morph = { x: before.x - after.x, y: before.y - after.y }
+  // A dot while it (and the view) moves; the card shows once it has stopped.
+  node.arriving = true
+  window.setTimeout(() => (node.arriving = false), reducedMotion ? 0 : ARRIVE_MS)
 }
 
 /*
@@ -721,7 +728,7 @@ function cardStyle(n: GNode) {
   return {
     '--node-delay': delay,
     animationDelay: delay,
-    // An opened thumbnail grows into its card from where it was.
+    // An opened thumbnail travels to its card's spot from where it was.
     ...(n.morph ? { '--from-x': `${n.morph.x}px`, '--from-y': `${n.morph.y}px` } : {}),
   }
 }
@@ -846,6 +853,7 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
           class="pm-node"
           :class="{
             'pm-node--ready': t.node.ready,
+            'pm-node--flying': t.node.ready && !t.node.bloomed,
             'pm-node--noimg': t.node.summary !== undefined && !t.node.summary?.thumbnail,
           }"
           :style="bloomFrom(t)"
@@ -884,7 +892,8 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
             'pm-card--hub': !!card.node.eyebrow && card.node.id !== centreId,
             'pm-card--explored': !card.node.eyebrow && card.node.id !== centreId,
             'pm-card--logo': isLogo(card.node),
-            'pm-card--grown': !!card.node.morph,
+            'pm-card--arriving': !!card.node.arriving,
+            'pm-card--landed': !!card.node.morph && !card.node.arriving,
             'pm-card--blooming': settled && card.node.bloom === 'loading',
           }"
           role="button"
@@ -1000,6 +1009,8 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   /* One link's bloom: its node gliding out and its line drawing, together. */
   --bloom-duration: 1600ms;
   --bloom-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  /* An opened thumbnail's trip as a dot (ARRIVE_MS in the script, less a little). */
+  --arrive-duration: 600ms;
   /* A section card's fade-in, and then any label's once its node has stopped. */
   --card-fade-duration: 700ms;
   --label-fade-duration: 600ms;
@@ -1189,15 +1200,48 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
     var(--box-shadow-drop-medium);
 }
 
-/* An opened thumbnail: the card grows out of where the thumbnail was. */
-.pm-card--grown {
-  animation: pm-card-grow 600ms var(--bloom-ease) both;
+/*
+ * An opened thumbnail travels to its card's spot as a dot (no flying card),
+ * and its card fades in only once it — and the view — has stopped.
+ */
+.pm-world .pm-card.pm-card--arriving {
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  border-radius: var(--border-radius-circle);
+  background-color: var(--node-color);
+  box-shadow: none;
+  animation: pm-dot-travel var(--arrive-duration) var(--bloom-ease) both;
 }
 
-@keyframes pm-card-grow {
+.pm-world .pm-card.pm-card--arriving > * {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.pm-card--arriving::after {
+  display: none;
+}
+
+@keyframes pm-dot-travel {
   from {
-    opacity: 0.6;
-    transform: translate(-50%, -50%) translate(var(--from-x, 0), var(--from-y, 0)) scale(0.36);
+    transform: translate(-50%, -50%) translate(var(--from-x, 0), var(--from-y, 0));
+  }
+  to {
+    transform: translate(-50%, -50%);
+  }
+}
+
+.pm-card--landed {
+  animation: pm-card-appear 400ms ease both;
+}
+
+@keyframes pm-card-appear {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.97);
   }
   to {
     opacity: 1;
@@ -1356,7 +1400,22 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   will-change: transform, opacity;
 }
 
-/* Glides out from its card (--from-x/y) as it fades in; see `.pm-edge--grow`. */
+/*
+ * Glides out from its card (--from-x/y) as it fades in; see `.pm-edge--grow`.
+ * While it moves it's a dot (`.pm-node--flying`); its image tile fades in
+ * once it has stopped.
+ */
+.pm-node {
+  transition:
+    border-color 400ms ease,
+    background-color 400ms ease;
+}
+
+.pm-node img,
+.pm-node-noimg {
+  transition: opacity 400ms ease;
+}
+
 .pm-node--ready {
   animation: pm-bloom var(--bloom-duration) var(--bloom-ease) both;
 }
@@ -1474,6 +1533,11 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   .pm-card,
   .pm-card--blooming::after {
     animation: none;
+  }
+  .pm-node,
+  .pm-node img,
+  .pm-node-noimg {
+    transition: none;
   }
 }
 
@@ -1593,7 +1657,8 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   opacity: 1;
 }
 .pm-zoom-m1 .pm-node,
-.pm-zoom-m2 .pm-node {
+.pm-zoom-m2 .pm-node,
+.pm-world .pm-node--flying {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1608,8 +1673,10 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
 }
 .pm-zoom-m1 .pm-node img,
 .pm-zoom-m2 .pm-node img,
+.pm-world .pm-node--flying img,
 .pm-zoom-m1 .pm-node-noimg,
-.pm-zoom-m2 .pm-node-noimg {
+.pm-zoom-m2 .pm-node-noimg,
+.pm-world .pm-node--flying .pm-node-noimg {
   width: 0;
   height: 0;
   max-height: 0;
@@ -1618,7 +1685,8 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   opacity: 0;
 }
 .pm-zoom-m1 .pm-node-dot,
-.pm-zoom-m2 .pm-node-dot {
+.pm-zoom-m2 .pm-node-dot,
+.pm-world .pm-node--flying .pm-node-dot {
   width: 12px;
   height: 12px;
   opacity: 1;
