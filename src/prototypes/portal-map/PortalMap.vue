@@ -92,10 +92,10 @@ interface GNode {
   ready: boolean
   /** Thumbnails: bloom animation done — edges to it are drawn from then. */
   bloomed: boolean
-  /** When its bloom is due, ms after the map opened (Main Page cascade). */
+  /** When its bloom (or, for a section card, its line) is due, ms after the map opened. */
   due: number
+  /** Animation delay once it's shown: what's left of `due` by then. */
   delay: number
-  rot: number
   /** Cards: their own links' bloom. */
   bloom: 'none' | 'loading' | 'done'
 }
@@ -123,9 +123,52 @@ const loading = computed(() =>
 watch(loading, (value) => emit('loading', value), { immediate: true })
 
 const abort = new AbortController()
-const ROTS = [-5, 4, -3, 6, -7, 3, -4, 5]
 const BLOOM_MAX = 16
 const openedAt = performance.now()
+
+/* Bloom timing: links appear one by one, each node gliding out along its line as the line draws. */
+/** Gap between one link appearing and the next. */
+const BLOOM_STAGGER = 80
+/** Section cards: gap between their lines from the centre. */
+const HUB_STAGGER = 140
+/** When the Main Page's first link appears. */
+const BLOOM_START = 1300
+
+/** Small seeded random numbers, so the order is scattered but the same on every load. */
+function seededRandom(seed: number) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+function shuffle<T>(items: T[], random: () => number): T[] {
+  const out = [...items]
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1))
+    ;[out[i], out[j]] = [out[j], out[i]]
+  }
+  return out
+}
+
+/**
+ * The order links appear in: a round over the groups in a fresh random
+ * order each time, taking one random link from each — so each link that
+ * appears heads off in a different direction from the one before.
+ */
+function scatter<T>(groups: T[][], random: () => number): T[] {
+  const queues = groups.map((g) => shuffle(g, random))
+  const out: T[] = []
+  while (queues.some((q) => q.length)) {
+    for (const q of shuffle(queues, random)) {
+      const next = q.pop()
+      if (next !== undefined) out.push(next)
+    }
+  }
+  return out
+}
 
 function makeNode(
   title: string,
@@ -144,7 +187,6 @@ function makeNode(
     bloomed: kind === 'card',
     due: 0,
     delay: 0,
-    rot: 0,
     bloom: 'none',
   }
 }
@@ -160,7 +202,7 @@ function loadSummary(node: GNode) {
   })
 }
 
-/** Start a thumbnail's bloom — at its place in the cascade, however long its image took. */
+/** Start a thumbnail's bloom — at its place in the order, however long its image took. */
 function markReady(node: GNode) {
   if (node.ready) return
   node.delay = Math.max(0, openedAt + node.due - performance.now())
@@ -178,24 +220,28 @@ function seedMainPage() {
   }
   const centre = add(makeNode(WELCOME.hub, 'card', WELCOME.id, null))!
   centre.eyebrow = { label: WELCOME.label, icon: WELCOME.icon }
-  for (const s of SECTIONS) {
+  SECTIONS.forEach((s, i) => {
     const hub = add(makeNode(s.hub, 'card', s.id, centre.id))
-    if (!hub) continue
+    if (!hub) return
     hub.eyebrow = { label: s.label, icon: s.icon }
+    // Section cards reach out from the centre first, one after another.
+    hub.due = 200 + i * HUB_STAGGER
+    hub.delay = hub.due
     ringIds.push(hub.id)
-  }
-  // Each section blooms in turn, then the welcome banner's own links.
-  ;[...SECTIONS, WELCOME].forEach((s, si) => {
+  })
+  // Every section's links (and the welcome banner's), placed around their card…
+  const groups: GNode[][] = []
+  for (const s of [...SECTIONS, WELCOME]) {
     const hub = nodeId(s.hub)
-    const items: string[] = []
-    s.links.forEach((title, i) => {
-      const n = add(makeNode(title, 'thumb', s.id, hub))
-      if (!n) return
-      n.due = 250 + si * 320 + i * 45
-      n.rot = ROTS[i % 8]
-      items.push(n.id)
-    })
-    history.value.push({ type: 'bloom', card: hub, items })
+    const group = s.links
+      .map((title) => add(makeNode(title, 'thumb', s.id, hub)))
+      .filter((n): n is GNode => !!n)
+    groups.push(group)
+    history.value.push({ type: 'bloom', card: hub, items: group.map((n) => n.id) })
+  }
+  // …and appearing one by one, in every direction at once.
+  scatter(groups, seededRandom(20261210)).forEach((n, rank) => {
+    n.due = BLOOM_START + rank * BLOOM_STAGGER
   })
   for (const n of nodes.value) loadSummary(n)
   const titles = nodes.value.map((n) => n.title)
@@ -230,12 +276,14 @@ async function bloom(id: string) {
       .sort((a, b) => scoreNode(b) - scoreNode(a))
       .slice(0, BLOOM_MAX)
     const due = performance.now() - openedAt
-    const fresh: GNode[] = picked.map((s, i) => ({
+    const fresh: GNode[] = picked.map((s) => ({
       ...makeNode(s.title, 'thumb', node.section, id),
       summary: s,
-      due: due + i * 55,
-      rot: ROTS[i % 8],
     }))
+    // Placed best first, round the card; shown in a scattered order.
+    shuffle(fresh, Math.random).forEach((n, rank) => {
+      n.due = due + 150 + rank * (BLOOM_STAGGER + 40)
+    })
     nodes.value.push(...fresh)
     history.value.push({ type: 'bloom', card: id, items: fresh.map((n) => n.id) })
 
@@ -595,6 +643,7 @@ const placed = computed(() =>
     .filter((d): d is { node: GNode; at: Point } => !!d.at)
     .map(({ node, at }) => ({ node, x: at.x, y: at.y })),
 )
+const placedById = computed(() => new Map(placed.value.map((d) => [d.node.id, d])))
 const cards = computed<Drawn[]>(() => placed.value.filter((d) => d.node.kind !== 'thumb'))
 const thumbs = computed<Drawn[]>(() => placed.value.filter((d) => d.node.kind === 'thumb'))
 
@@ -604,6 +653,19 @@ const toneVars = (n: GNode) => {
   const t = toneOf(n)
   return { '--node-color': t.line, '--node-text': t.text, '--node-bg': t.bg }
 }
+
+/** Where a thumbnail glides out from: its card, relative to it. */
+function bloomFrom(d: Drawn) {
+  const p = d.node.parent ? placedById.value.get(d.node.parent) : undefined
+  return {
+    '--from-x': `${p ? p.x - d.x : 0}px`,
+    '--from-y': `${p ? p.y - d.y : 0}px`,
+    animationDelay: `${d.node.delay}ms`,
+  }
+}
+
+/** A section card fades in as its line from the centre arrives. */
+const cardDelay = (n: GNode) => (n.eyebrow && n.parent ? `${n.delay + 450}ms` : '0ms')
 
 /** First sentence with the article's title in bold, as Explore shows it. */
 function sentenceParts(node: GNode): { text: string; bold: boolean }[] {
@@ -627,23 +689,27 @@ interface Line {
   y2: number
   kind: 'hub' | 'explored' | 'link' | 'faint'
   color: string
+  /** Draw it out from its first end, starting after this many ms. */
+  grow?: number
 }
 
 /** Explore's `redrawAllLines` rules. */
 const lines = computed<Line[]>(() => {
   const out: Line[] = []
-  const add = (key: string, a: Drawn, b: Drawn, kind: Line['kind'], color: string) =>
-    out.push({ key, x1: a.x, y1: a.y, x2: b.x, y2: b.y, kind, color })
+  const add = (key: string, a: Drawn, b: Drawn, kind: Line['kind'], color: string, grow?: number) =>
+    out.push({ key, x1: a.x, y1: a.y, x2: b.x, y2: b.y, kind, color, grow })
   const connected = (a: GNode, b: GNode) => connections.value.has(edgeKey(a.title, b.title))
-  const at = new Map(placed.value.map((d) => [d.node.id, d]))
+  const at = placedById.value
   const cs = cards.value
   const ts = thumbs.value.filter((d) => d.node.bloomed)
   const grey = 'var(--border-color-base)'
 
-  // A card → the thumbnails it bloomed, in its section's colour.
-  for (const t of ts) {
+  // A card → the thumbnails it bloomed, in its section's colour — drawn out
+  // with its thumbnail, from the moment it's shown.
+  for (const t of thumbs.value) {
+    if (!t.node.ready) continue
     const p = t.node.parent ? at.get(t.node.parent) : undefined
-    if (p) add(`b-${t.node.id}`, p, t, 'link', toneOf(t.node).line)
+    if (p) add(`b-${t.node.id}`, p, t, 'link', toneOf(t.node).line, t.node.delay)
   }
   // Thumbnail ↔ thumbnail that link to each other on Wikipedia.
   for (let i = 0; i < ts.length; i++)
@@ -660,8 +726,8 @@ const lines = computed<Line[]>(() => {
     if (!c.node.parent) continue
     const p = at.get(c.node.parent)
     if (!p) continue
-    if (c.node.eyebrow) add(`h-${c.node.id}`, p, c, 'hub', toneOf(c.node).line)
-    else add(`e-${c.node.id}`, p, c, 'explored', toneOf(c.node).line)
+    if (c.node.eyebrow) add(`h-${c.node.id}`, p, c, 'hub', toneOf(c.node).line, c.node.delay)
+    else add(`e-${c.node.id}`, p, c, 'explored', toneOf(c.node).line, 0)
   }
   // Card ↔ card that link to each other.
   for (let i = 0; i < cs.length; i++)
@@ -703,8 +769,9 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
           :y1="l.y1"
           :x2="l.x2"
           :y2="l.y2"
-          :class="`pm-edge pm-edge--${l.kind}`"
-          :style="{ stroke: l.color }"
+          :class="['pm-edge', `pm-edge--${l.kind}`, { 'pm-edge--grow': l.grow !== undefined }]"
+          :style="{ stroke: l.color, animationDelay: `${l.grow ?? 0}ms` }"
+          :pathLength="l.grow !== undefined ? 1 : undefined"
         />
       </svg>
 
@@ -721,7 +788,7 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
             'pm-node--ready': t.node.ready,
             'pm-node--noimg': t.node.summary !== undefined && !t.node.summary?.thumbnail,
           }"
-          :style="{ '--bloom-rot': `${t.node.rot}deg`, animationDelay: `${t.node.delay}ms` }"
+          :style="bloomFrom(t)"
           :aria-label="`Open ${t.node.title}`"
           @click="open(t.node)"
           @animationend="t.node.bloomed = true"
@@ -758,6 +825,7 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
           role="button"
           tabindex="0"
           :aria-label="card.node.title"
+          :style="{ animationDelay: cardDelay(card.node) }"
           @click="open(card.node)"
           @keydown.enter.self="open(card.node)"
         >
@@ -840,6 +908,9 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
 <style scoped>
 /* Ported from the rabbit-hole Explore map's pp-* styles; colours are Codex tokens. */
 .pm-root {
+  /* One link's bloom: its node gliding out and its line drawing, together. */
+  --bloom-duration: 1600ms;
+  --bloom-ease: cubic-bezier(0.22, 1, 0.36, 1);
   position: relative;
   flex: 1;
   min-width: 0;
@@ -901,6 +972,40 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
 
 .pm-edge--faint {
   opacity: 0.12;
+  animation: pm-line-fade 1.6s ease both;
+}
+
+/*
+ * A link's line draws out from its card in step with its node gliding out
+ * along it: same duration and easing (see `.pm-node--ready`), so the line's
+ * end is always at the node. `pathLength="1"` makes the dash one line long.
+ */
+.pm-edge--grow {
+  stroke-dasharray: 1 2;
+  animation: pm-line-grow var(--bloom-duration) var(--bloom-ease) both;
+}
+
+@keyframes pm-line-grow {
+  0% {
+    stroke-dashoffset: 1;
+    stroke-opacity: 0;
+  }
+  30% {
+    stroke-opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    stroke-opacity: 1;
+  }
+}
+
+@keyframes pm-line-fade {
+  from {
+    stroke-opacity: 0;
+  }
+  to {
+    stroke-opacity: 1;
+  }
 }
 
 /* ── Cards: the centre, the Main Page sections, opened thumbnails ── */
@@ -925,7 +1030,7 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   background-color: var(--background-color-base);
   box-shadow: var(--box-shadow-drop-medium);
   cursor: pointer;
-  animation: pm-fadein 0.18s ease-out;
+  animation: pm-fadein 0.7s var(--bloom-ease) both;
 }
 
 .pm-card:focus-visible {
@@ -1074,8 +1179,9 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   will-change: transform, opacity;
 }
 
+/* Glides out from its card (--from-x/y) as it fades in; see `.pm-edge--grow`. */
 .pm-node--ready {
-  animation: pm-bloom 420ms cubic-bezier(0.34, 1.2, 0.64, 1) forwards;
+  animation: pm-bloom var(--bloom-duration) var(--bloom-ease) both;
 }
 
 .pm-node:focus-visible {
@@ -1129,20 +1235,21 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
 @keyframes pm-bloom {
   0% {
     opacity: 0;
-    transform: scale(0.1) rotate(var(--bloom-rot));
+    transform: translate(var(--from-x, 0), var(--from-y, 0)) scale(0.3);
   }
-  65% {
+  45% {
     opacity: 1;
-    transform: scale(1.07) rotate(0deg);
   }
   100% {
     opacity: 1;
-    transform: scale(1) rotate(0deg);
+    transform: none;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pm-node--ready {
+  .pm-node--ready,
+  .pm-edge--grow,
+  .pm-edge--faint {
     animation-duration: 1ms;
     animation-delay: 0ms !important;
   }
