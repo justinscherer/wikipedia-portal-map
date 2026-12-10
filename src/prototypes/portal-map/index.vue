@@ -16,8 +16,7 @@ definePage({
 
 import { computed, nextTick, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { CdxButton, CdxIcon, CdxProgressBar } from '@wikimedia/codex'
-import { cdxIconArrowPrevious } from '@wikimedia/codex-icons'
+import { CdxProgressBar } from '@wikimedia/codex'
 
 import Search from '@/components/Search.vue'
 import type { SearchSubmitPayload } from '@/components/Search.vue'
@@ -82,10 +81,9 @@ async function onSection(id: string) {
           @select="onSearch"
           @submit="onSubmit"
         />
-        <CdxButton v-if="article" class="portal__back" @click="setArticle(undefined)">
-          <CdxIcon :icon="cdxIconArrowPrevious" />
-          Today's Main Page
-        </CdxButton>
+        <button v-if="article" type="button" class="portal__back" @click="setArticle(undefined)">
+          Back to today's Main Page
+        </button>
       </div>
       <MapLegend @section="onSection" />
     </main>
@@ -132,13 +130,29 @@ async function onSection(id: string) {
 .portal__search-box {
   flex: 0 1 420px;
   min-width: 0;
-  border-radius: var(--border-radius-base);
   background-color: var(--background-color-base);
-  box-shadow: var(--box-shadow-drop-medium);
 }
 
+/* A [bracketed] link in a flat box, like the key. */
 .portal__back {
-  box-shadow: var(--box-shadow-drop-medium);
+  padding: var(--spacing-25) var(--spacing-50);
+  border: var(--border-width-base) var(--border-style-base) var(--border-color-base);
+  border-radius: 0;
+  background-color: var(--background-color-base);
+  font-family: var(--font-family-serif);
+  font-size: var(--font-size-small);
+  line-height: var(--line-height-small);
+  color: var(--color-progressive);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.portal__back::before {
+  content: '[';
+}
+
+.portal__back::after {
+  content: ']';
 }
 
 .portal__progress {

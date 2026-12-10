@@ -7,9 +7,7 @@
  * Each section's `hub` is the article that section leads with (bold on the
  * Main Page, or the one its picture shows); it's drawn as a card and the
  * section's other links bloom around it.
- *
- * Section colours are Codex's "option" colour tokens — one hue per section,
- * each with a text, a background and a border shade that follow dark mode.
+
  */
 import {
   cdxIconCalendar,
@@ -24,38 +22,11 @@ import type { Icon } from '@wikimedia/codex-icons'
 
 export const MAIN_PAGE_DATE = '10 December 2026'
 
-export interface Tone {
-  /** Text and icons. */
-  text: string
-  /** Fills behind text (tiles without an image, the key's icon discs). */
-  bg: string
-  /** Dots, lines and card edges. */
-  line: string
-}
-
-type Hue = 'red' | 'orange' | 'yellow' | 'lime' | 'green' | 'blue' | 'purple' | 'pink' | 'maroon'
-
-/** A Codex option hue: `--color-option-*`, `--background-color-option-*`, `--border-color-option-*`. */
-export const optionTone = (hue: Hue): Tone => ({
-  text: `var(--color-option-${hue})`,
-  bg: `var(--background-color-option-${hue})`,
-  line: `var(--border-color-option-${hue})`,
-})
-
-/** Neutral Codex tones for the centre. */
-export const NEUTRAL_TONE: Tone = {
-  text: 'var(--color-base)',
-  bg: 'var(--background-color-interactive)',
-  line: 'var(--border-color-emphasized)',
-}
-
 export interface MainPageSection {
   id: string
   /** Chip and card eyebrow label. */
   label: string
   icon: Icon
-  /** Codex colour tokens for the section. */
-  tone: Tone
   hub: string
   links: string[]
 }
@@ -65,7 +36,6 @@ export const WELCOME: MainPageSection = {
   id: 'welcome',
   label: 'Welcome to Wikipedia',
   icon: cdxIconLogoWikipedia,
-  tone: NEUTRAL_TONE,
   hub: 'Wikipedia',
   links: ['Free content', 'English language'],
 }
@@ -75,7 +45,6 @@ export const SECTIONS: MainPageSection[] = [
     id: 'tfa',
     label: "Today's featured article",
     icon: cdxIconStar,
-    tone: optionTone('blue'),
     hub: 'Louis Slotin',
     links: [
       'Physicist',
@@ -98,7 +67,6 @@ export const SECTIONS: MainPageSection[] = [
     id: 'itn',
     label: 'In the news',
     icon: cdxIconNewspaper,
-    tone: optionTone('red'),
     hub: 'Frank Miller',
     links: [
       'Adama Barrow',
@@ -127,7 +95,6 @@ export const SECTIONS: MainPageSection[] = [
     id: 'dyk',
     label: 'Did you know …',
     icon: cdxIconLightbulb,
-    tone: optionTone('green'),
     hub: 'Anatolian hieroglyph inscriptions',
     links: [
       'Carchemish',
@@ -150,7 +117,6 @@ export const SECTIONS: MainPageSection[] = [
     id: 'otd',
     label: 'On this day',
     icon: cdxIconCalendar,
-    tone: optionTone('orange'),
     hub: 'Alfred Nobel',
     links: [
       'December 10',
@@ -182,7 +148,6 @@ export const SECTIONS: MainPageSection[] = [
     id: 'tfp',
     label: "Today's featured picture",
     icon: cdxIconImage,
-    tone: optionTone('purple'),
     hub: 'Tree swallow',
     links: [
       'Bird migration',
@@ -203,7 +168,6 @@ export const SECTIONS: MainPageSection[] = [
     id: 'afi',
     label: "Today's article for improvement",
     icon: cdxIconEdit,
-    tone: optionTone('yellow'),
     hub: 'Sports governing body',
     // Its links are left off the map.
     links: [],

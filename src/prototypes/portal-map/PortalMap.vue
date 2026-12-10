@@ -48,7 +48,7 @@ import {
   type Point,
   type Zoom,
 } from './layout'
-import { SECTIONS, WELCOME, optionTone, type MainPageSection, type Tone } from './mainPage'
+import { SECTIONS, WELCOME, type MainPageSection } from './mainPage'
 
 const props = defineProps<{
   /** Centre the map on this article instead of the Main Page. */
@@ -71,7 +71,6 @@ const SEARCH_SECTION: MainPageSection = {
   ...WELCOME,
   id: 'search',
   label: 'Search result',
-  tone: optionTone('blue'),
 }
 sectionById.set(SEARCH_SECTION.id, SEARCH_SECTION)
 
@@ -704,12 +703,16 @@ const placedById = computed(() => new Map(placed.value.map((d) => [d.node.id, d]
 const cards = computed<Drawn[]>(() => placed.value.filter((d) => d.node.kind !== 'thumb'))
 const thumbs = computed<Drawn[]>(() => placed.value.filter((d) => d.node.kind === 'thumb'))
 
-const toneOf = (n: GNode): Tone => sectionById.get(n.section)?.tone ?? optionTone('blue')
-/** A node's section colours, as CSS custom properties for its styles. */
-const toneVars = (n: GNode) => {
-  const t = toneOf(n)
-  return { '--node-color': t.line, '--node-text': t.text, '--node-bg': t.bg }
-}
+/**
+ * One colour scheme for the whole map, the Explore bloom's: blue nodes,
+ * lines and labels on grey. (`--node-*` lets one node differ, if ever.)
+ */
+const BLUE = 'var(--color-progressive)'
+const toneVars = (_n: GNode) => ({
+  '--node-color': BLUE,
+  '--node-text': BLUE,
+  '--node-bg': 'var(--background-color-interactive-subtle)',
+})
 
 /** Where a thumbnail glides out from: its card, relative to it. */
 function bloomFrom(d: Drawn) {
@@ -768,33 +771,32 @@ const lines = computed<Line[]>(() => {
   const at = placedById.value
   const cs = cards.value
   const ts = thumbs.value.filter((d) => d.node.bloomed)
-  const grey = 'var(--border-color-base)'
 
   // A card → the thumbnails it bloomed, in its section's colour — drawn out
   // with its thumbnail, from the moment it's shown.
   for (const t of thumbs.value) {
     if (!t.node.ready) continue
     const p = t.node.parent ? at.get(t.node.parent) : undefined
-    if (p) add(`b-${t.node.id}`, p, t, 'link', toneOf(t.node).line, t.node.delay)
+    if (p) add(`b-${t.node.id}`, p, t, 'link', BLUE, t.node.delay)
   }
   // Thumbnail ↔ thumbnail that link to each other on Wikipedia.
   for (let i = 0; i < ts.length; i++)
     for (let j = i + 1; j < ts.length; j++)
       if (connected(ts[i].node, ts[j].node))
-        add(`t-${ts[i].node.id}-${ts[j].node.id}`, ts[i], ts[j], 'faint', grey)
+        add(`t-${ts[i].node.id}-${ts[j].node.id}`, ts[i], ts[j], 'faint', BLUE)
   // A card ↔ another card's thumbnail it links to.
   for (const t of ts)
     for (const c of cs)
       if (c.node.id !== t.node.parent && connected(t.node, c.node))
-        add(`x-${c.node.id}-${t.node.id}`, c, t, 'faint', grey)
+        add(`x-${c.node.id}-${t.node.id}`, c, t, 'faint', BLUE)
   // The centre → each section's card; an opened card from the card it bloomed from.
   for (const c of cs) {
     if (!c.node.parent) continue
     const p = at.get(c.node.parent)
     if (!p) continue
-    if (c.node.eyebrow) add(`h-${c.node.id}`, p, c, 'hub', toneOf(c.node).line, c.node.delay)
+    if (c.node.eyebrow) add(`h-${c.node.id}`, p, c, 'hub', BLUE, c.node.delay)
     // Already drawn as the thumbnail's line: it just turns dashed, no redraw.
-    else add(`e-${c.node.id}`, p, c, 'explored', toneOf(c.node).line)
+    else add(`e-${c.node.id}`, p, c, 'explored', BLUE)
   }
   // Card ↔ card that link to each other.
   for (let i = 0; i < cs.length; i++)
@@ -804,7 +806,7 @@ const lines = computed<Line[]>(() => {
         cs[i].node.parent !== cs[j].node.id &&
         cs[j].node.parent !== cs[i].node.id
       )
-        add(`c-${cs[i].node.id}-${cs[j].node.id}`, cs[i], cs[j], 'faint', grey)
+        add(`c-${cs[i].node.id}-${cs[j].node.id}`, cs[i], cs[j], 'faint', BLUE)
   return out
 })
 
@@ -1129,9 +1131,10 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   padding: 12px;
   overflow: hidden;
   transform: translate(-50%, -50%);
-  border-radius: var(--border-radius-base);
+  /* Flat and square: a plain border, no shadow. */
+  border: var(--border-width-base) var(--border-style-base) var(--border-color-base);
+  border-radius: 0;
   background-color: var(--background-color-base);
-  box-shadow: var(--box-shadow-drop-medium);
   cursor: pointer;
   animation: pm-fadein var(--card-fade-duration) var(--bloom-ease) both;
 }
@@ -1139,11 +1142,6 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
 .pm-card:focus-visible {
   outline: 2px solid var(--color-progressive);
   outline-offset: 2px;
-}
-
-/* Section cards: a coloured top edge, like a category pin. */
-.pm-card--hub {
-  border-top: 3px solid var(--node-color);
 }
 
 /* The logo card: the portal's vertical lockup, centred. */
@@ -1195,9 +1193,7 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
 }
 
 .pm-card--centre {
-  box-shadow:
-    0 0 0 2px var(--node-color),
-    var(--box-shadow-drop-medium);
+  border: var(--border-width-thick) var(--border-style-base) var(--node-color);
 }
 
 /*
@@ -1293,12 +1289,12 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   font-size: 12px;
   font-weight: 700;
   line-height: 16px;
-  color: var(--node-text);
+  color: var(--color-subtle);
   white-space: nowrap;
 }
 
 .pm-card-eyebrow :deep(.cdx-icon) {
-  color: var(--node-text);
+  color: var(--color-subtle);
 }
 
 .pm-card-body {
@@ -1313,7 +1309,7 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   width: 100%;
   height: 138px;
   overflow: hidden;
-  border-radius: var(--border-radius-base);
+  border-radius: 0;
   background-color: var(--background-color-interactive);
 }
 
@@ -1391,7 +1387,7 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   translate: -50% -50%;
   overflow: hidden;
   border: 1px solid var(--border-color-subtle);
-  border-radius: var(--border-radius-base);
+  border-radius: 0;
   background-color: var(--background-color-base);
   font: inherit;
   text-align: left;
@@ -1556,9 +1552,13 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
 
 .pm-recentre,
 .pm-zoom-ctrl {
-  border-radius: var(--border-radius-base);
+  border: var(--border-width-base) var(--border-style-base) var(--border-color-base);
+  border-radius: 0;
   background-color: var(--background-color-base);
-  box-shadow: var(--box-shadow-drop-medium);
+}
+
+.pm-recentre {
+  border-radius: 0;
 }
 
 .pm-zoom-ctrl {
@@ -1610,7 +1610,7 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   max-width: 110px;
   padding: 2px 4px;
   overflow: hidden;
-  border-radius: 3px;
+  border-radius: 0;
   background-color: var(--background-color-base);
   font-size: 11px;
   font-weight: 700;
@@ -1695,7 +1695,7 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   box-sizing: border-box;
   max-width: 110px;
   padding: 2px 4px;
-  border-radius: 3px;
+  border-radius: 0;
   background-color: var(--background-color-base);
   color: var(--node-text);
   text-align: center;
