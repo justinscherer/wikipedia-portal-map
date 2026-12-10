@@ -48,7 +48,7 @@ import {
   type Point,
   type Zoom,
 } from './layout'
-import { SECTIONS, WELCOME, type MainPageSection } from './mainPage'
+import { SECTIONS, WELCOME, optionTone, type MainPageSection, type Tone } from './mainPage'
 
 const props = defineProps<{
   /** Centre the map on this article instead of the Main Page. */
@@ -71,7 +71,7 @@ const SEARCH_SECTION: MainPageSection = {
   ...WELCOME,
   id: 'search',
   label: 'Search result',
-  color: 'var(--color-progressive, #36c)',
+  tone: optionTone('blue'),
 }
 sectionById.set(SEARCH_SECTION.id, SEARCH_SECTION)
 
@@ -598,7 +598,12 @@ const placed = computed(() =>
 const cards = computed<Drawn[]>(() => placed.value.filter((d) => d.node.kind !== 'thumb'))
 const thumbs = computed<Drawn[]>(() => placed.value.filter((d) => d.node.kind === 'thumb'))
 
-const colorOf = (n: GNode) => sectionById.get(n.section)?.color ?? 'var(--color-progressive, #36c)'
+const toneOf = (n: GNode): Tone => sectionById.get(n.section)?.tone ?? optionTone('blue')
+/** A node's section colours, as CSS custom properties for its styles. */
+const toneVars = (n: GNode) => {
+  const t = toneOf(n)
+  return { '--node-color': t.line, '--node-text': t.text, '--node-bg': t.bg }
+}
 
 /** First sentence with the article's title in bold, as Explore shows it. */
 function sentenceParts(node: GNode): { text: string; bold: boolean }[] {
@@ -633,12 +638,12 @@ const lines = computed<Line[]>(() => {
   const at = new Map(placed.value.map((d) => [d.node.id, d]))
   const cs = cards.value
   const ts = thumbs.value.filter((d) => d.node.bloomed)
-  const grey = 'var(--color-subtle, #54595d)'
+  const grey = 'var(--border-color-base)'
 
   // A card → the thumbnails it bloomed, in its section's colour.
   for (const t of ts) {
     const p = t.node.parent ? at.get(t.node.parent) : undefined
-    if (p) add(`b-${t.node.id}`, p, t, 'link', colorOf(t.node))
+    if (p) add(`b-${t.node.id}`, p, t, 'link', toneOf(t.node).line)
   }
   // Thumbnail ↔ thumbnail that link to each other on Wikipedia.
   for (let i = 0; i < ts.length; i++)
@@ -655,8 +660,8 @@ const lines = computed<Line[]>(() => {
     if (!c.node.parent) continue
     const p = at.get(c.node.parent)
     if (!p) continue
-    if (c.node.eyebrow) add(`h-${c.node.id}`, p, c, 'hub', colorOf(c.node))
-    else add(`e-${c.node.id}`, p, c, 'explored', colorOf(c.node))
+    if (c.node.eyebrow) add(`h-${c.node.id}`, p, c, 'hub', toneOf(c.node).line)
+    else add(`e-${c.node.id}`, p, c, 'explored', toneOf(c.node).line)
   }
   // Card ↔ card that link to each other.
   for (let i = 0; i < cs.length; i++)
@@ -707,7 +712,7 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
         v-for="t in thumbs"
         :key="t.node.id"
         class="pm-thumb-anchor"
-        :style="{ left: `${t.x}px`, top: `${t.y}px`, '--node-color': colorOf(t.node) }"
+        :style="{ left: `${t.x}px`, top: `${t.y}px`, ...toneVars(t.node) }"
       >
         <button
           type="button"
@@ -741,7 +746,7 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
         v-for="card in cards"
         :key="card.node.id"
         class="pm-card-anchor"
-        :style="{ left: `${card.x}px`, top: `${card.y}px`, '--node-color': colorOf(card.node) }"
+        :style="{ left: `${card.x}px`, top: `${card.y}px`, ...toneVars(card.node) }"
       >
         <div
           class="pm-card"
@@ -840,13 +845,9 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background-color: var(--background-color-neutral-subtle, #f8f9fa);
+  background-color: var(--background-color-neutral-subtle);
   /* A faint dot grid, so the map reads as a surface you can move. */
-  background-image: radial-gradient(
-    circle,
-    var(--border-color-subtle, #c8ccd1) 1px,
-    transparent 1.2px
-  );
+  background-image: radial-gradient(circle, var(--border-color-subtle) 1px, transparent 1.2px);
   background-size: 24px 24px;
   /* Label widths are measured in this font (see `measure`). */
   font-family: sans-serif;
@@ -920,17 +921,15 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   padding: 12px;
   overflow: hidden;
   transform: translate(-50%, -50%);
-  border-radius: var(--border-radius-base, 2px);
-  background-color: var(--background-color-base, #fff);
-  box-shadow:
-    0 4px 8px rgba(0, 0, 0, 0.06),
-    0 0 16px rgba(0, 0, 0, 0.06);
+  border-radius: var(--border-radius-base);
+  background-color: var(--background-color-base);
+  box-shadow: var(--box-shadow-drop-medium);
   cursor: pointer;
   animation: pm-fadein 0.18s ease-out;
 }
 
 .pm-card:focus-visible {
-  outline: 2px solid var(--color-progressive, #36c);
+  outline: 2px solid var(--color-progressive);
   outline-offset: 2px;
 }
 
@@ -942,8 +941,7 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
 .pm-card--centre {
   box-shadow:
     0 0 0 2px var(--node-color),
-    0 4px 8px rgba(0, 0, 0, 0.06),
-    0 0 16px rgba(0, 0, 0, 0.06);
+    var(--box-shadow-drop-medium);
 }
 
 @keyframes pm-fadein {
@@ -965,16 +963,16 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   max-height: 24px;
   margin-bottom: 8px;
   overflow: hidden;
-  font-family: var(--font-family-sans, sans-serif);
+  font-family: var(--font-family-sans);
   font-size: 12px;
   font-weight: 700;
   line-height: 16px;
-  color: var(--node-color);
+  color: var(--node-text);
   white-space: nowrap;
 }
 
 .pm-card-eyebrow :deep(.cdx-icon) {
-  color: var(--node-color);
+  color: var(--node-text);
 }
 
 .pm-card-body {
@@ -989,8 +987,8 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   width: 100%;
   height: 138px;
   overflow: hidden;
-  border-radius: var(--border-radius-base, 2px);
-  background-color: var(--background-color-interactive, #eaecf0);
+  border-radius: var(--border-radius-base);
+  background-color: var(--background-color-interactive);
 }
 
 .pm-card-img {
@@ -1011,16 +1009,16 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
 .pm-quote-icon {
   display: block;
   margin-bottom: 3px;
-  color: var(--color-subtle, #54595d);
+  color: var(--color-subtle);
 }
 
 .pm-card-text {
-  font-family: var(--font-family-serif, 'Linux Libertine', Georgia, Times, serif);
+  font-family: var(--font-family-serif);
   display: -webkit-box;
   overflow: hidden;
   font-size: 14px;
   line-height: 22px;
-  color: var(--color-base, #202122);
+  color: var(--color-base);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 4;
 }
@@ -1038,7 +1036,7 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
 .pm-readmore {
   font-size: 14px;
   line-height: 20px;
-  color: var(--color-progressive, #36c);
+  color: var(--color-progressive);
   text-decoration: none;
   white-space: nowrap;
 }
@@ -1066,9 +1064,9 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   padding: 0;
   translate: -50% -50%;
   overflow: hidden;
-  border: 1px solid var(--border-color-subtle, #c8ccd1);
-  border-radius: var(--border-radius-base, 2px);
-  background-color: var(--background-color-base, #fff);
+  border: 1px solid var(--border-color-subtle);
+  border-radius: var(--border-radius-base);
+  background-color: var(--background-color-base);
   font: inherit;
   text-align: left;
   cursor: pointer;
@@ -1081,7 +1079,7 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
 }
 
 .pm-node:focus-visible {
-  outline: 2px solid var(--color-progressive, #36c);
+  outline: 2px solid var(--color-progressive);
 }
 
 .pm-node img {
@@ -1103,11 +1101,11 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   max-height: 100px;
   padding: 10px 8px;
   overflow: hidden;
-  background-color: color-mix(in srgb, var(--node-color) 10%, var(--background-color-base, #fff));
-  font-family: var(--font-family-serif, 'Linux Libertine', Georgia, Times, serif);
+  background-color: var(--node-bg);
+  font-family: var(--font-family-serif);
   font-size: 15px;
   line-height: 20px;
-  color: var(--color-base, #202122);
+  color: var(--color-base);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 4;
   pointer-events: none;
@@ -1123,7 +1121,7 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   overflow: hidden;
   font-size: 11px;
   line-height: 14px;
-  color: var(--color-base, #202122);
+  color: var(--color-base);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
@@ -1131,7 +1129,7 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
 @keyframes pm-bloom {
   0% {
     opacity: 0;
-    transform: scale(0.1) rotate(var(--bloom-rot, 0deg));
+    transform: scale(0.1) rotate(var(--bloom-rot));
   }
   65% {
     opacity: 1;
@@ -1168,9 +1166,9 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
 
 .pm-recentre,
 .pm-zoom-ctrl {
-  border-radius: var(--border-radius-base, 2px);
-  background-color: var(--background-color-base, #fff);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+  border-radius: var(--border-radius-base);
+  background-color: var(--background-color-base);
+  box-shadow: var(--box-shadow-drop-medium);
 }
 
 .pm-zoom-ctrl {
@@ -1202,7 +1200,7 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   box-sizing: border-box;
   font-size: 11px;
   line-height: 14px;
-  color: var(--color-base, #202122);
+  color: var(--color-base);
   white-space: nowrap;
   text-overflow: ellipsis;
   opacity: 0;
@@ -1223,11 +1221,11 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   padding: 2px 4px;
   overflow: hidden;
   border-radius: 3px;
-  background-color: var(--background-color-base, #fff);
+  background-color: var(--background-color-base);
   font-size: 11px;
   font-weight: 700;
   line-height: 14px;
-  color: var(--node-color);
+  color: var(--node-text);
   text-align: center;
   transform: translateX(-50%);
   opacity: 0;
@@ -1297,8 +1295,8 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   max-width: 110px;
   padding: 2px 4px;
   border-radius: 3px;
-  background-color: var(--background-color-base, #fff);
-  color: var(--node-color);
+  background-color: var(--background-color-base);
+  color: var(--node-text);
   text-align: center;
   visibility: visible;
 }
@@ -1316,12 +1314,12 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
 }
 .pm-zoom-m2 .pm-card--centre {
   box-shadow:
-    0 0 0 3px var(--background-color-base, #fff),
+    0 0 0 3px var(--background-color-base),
     0 0 0 5px var(--node-color);
 }
 /* Opened from a thumbnail: a hollow dot. */
 .pm-zoom-m2 .pm-card--explored {
-  background-color: var(--background-color-base, #fff);
+  background-color: var(--background-color-base);
   box-shadow: inset 0 0 0 3px var(--node-color);
 }
 .pm-zoom-m2 .pm-card > * {

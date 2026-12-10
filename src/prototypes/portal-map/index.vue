@@ -1,9 +1,10 @@
 <script setup lang="ts">
 /**
  * www.wikipedia.org laid out like a map app's default view: the portal's
- * logo, search, languages and links in a rail on the left, and the rest of
- * the page a map of today's Main Page that blooms open on load (the
- * rabbit-hole Explore animation). Searching re-centres the map on that
+ * logo, languages and links in a rail on the left, and the rest of the page
+ * a map of today's Main Page that blooms open on load (the rabbit-hole
+ * Explore animation), with search floating over its top-left corner and a
+ * collapsed key in its bottom-left. Searching re-centres the map on that
  * article (`?article=`), the way a map flies to a place.
  */
 definePage({
@@ -15,9 +16,13 @@ definePage({
 
 import { computed, nextTick, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { CdxProgressBar } from '@wikimedia/codex'
+import { CdxButton, CdxIcon, CdxProgressBar } from '@wikimedia/codex'
+import { cdxIconArrowPrevious } from '@wikimedia/codex-icons'
 
+import Search from '@/components/Search.vue'
+import type { SearchSubmitPayload } from '@/components/Search.vue'
 import { globalTheme } from '@/theme'
+import MapLegend from './MapLegend.vue'
 import PortalMap from './PortalMap.vue'
 import PortalRail from './PortalRail.vue'
 
@@ -45,6 +50,10 @@ function onSearch(title: string) {
   void setArticle(title)
 }
 
+function onSubmit(payload: SearchSubmitPayload) {
+  if (payload.title) onSearch(payload.title)
+}
+
 async function onSection(id: string) {
   if (article.value) {
     await setArticle(undefined)
@@ -56,12 +65,7 @@ async function onSection(id: string) {
 
 <template>
   <div class="portal" :data-theme="globalTheme">
-    <PortalRail
-      :article="article"
-      @search="onSearch"
-      @section="onSection"
-      @home="setArticle(undefined)"
-    />
+    <PortalRail />
     <main class="portal__map">
       <CdxProgressBar v-if="loading" class="portal__progress" inline aria-label="Loading the map" />
       <PortalMap
@@ -70,6 +74,20 @@ async function onSection(id: string) {
         :article="article"
         @loading="loading = $event"
       />
+      <div class="portal__search">
+        <Search
+          class="portal__search-box"
+          placeholder="Search Wikipedia"
+          use-button
+          @select="onSearch"
+          @submit="onSubmit"
+        />
+        <CdxButton v-if="article" class="portal__back" @click="setArticle(undefined)">
+          <CdxIcon :icon="cdxIconArrowPrevious" />
+          Today's Main Page
+        </CdxButton>
+      </div>
+      <MapLegend @section="onSection" />
     </main>
   </div>
 </template>
@@ -80,9 +98,9 @@ async function onSection(id: string) {
   inset: 0;
   display: flex;
   overflow: hidden;
-  background-color: var(--background-color-base, #fff);
-  color: var(--color-base, #202122);
-  font-family: var(--font-family-sans, sans-serif);
+  background-color: var(--background-color-base);
+  color: var(--color-base);
+  font-family: var(--font-family-sans);
 }
 
 .portal__map {
@@ -91,6 +109,36 @@ async function onSection(id: string) {
   flex: 1;
   min-width: 0;
   min-height: 0;
+}
+
+/* Search floats over the map's top-left corner, as on a map. */
+.portal__search {
+  position: absolute;
+  top: var(--spacing-100);
+  left: var(--spacing-100);
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--spacing-50);
+  width: calc(100% - 2 * var(--spacing-100));
+  pointer-events: none;
+}
+
+.portal__search > * {
+  pointer-events: auto;
+}
+
+.portal__search-box {
+  flex: 0 1 420px;
+  min-width: 0;
+  border-radius: var(--border-radius-base);
+  background-color: var(--background-color-base);
+  box-shadow: var(--box-shadow-drop-medium);
+}
+
+.portal__back {
+  box-shadow: var(--box-shadow-drop-medium);
 }
 
 .portal__progress {

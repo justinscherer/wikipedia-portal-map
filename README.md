@@ -2,9 +2,10 @@
 
 A prototype of [www.wikipedia.org](https://www.wikipedia.org) laid out like a map app's default view:
 
-- **Left rail** — the Wikipedia logo (as on article pages), search, languages (live article counts for the top ten, more on demand), the app, the other Wikimedia projects and the footer.
-- **The map** — every article linked from English Wikipedia's Main Page (saved 10 December 2026), blooming open on load with the Explore animation from [rabbitholes](https://github.com/justinscherer/rabbitholes). "Wikipedia" sits in the middle; each Main Page section (featured article, in the news, did you know, on this day, featured picture, article for improvement) is a coloured card ringed by its links.
-- Tap any node to zoom in and bloom its own links. Drag or scroll to pan; pinch, ctrl + scroll or the buttons to zoom (cards → compact → dots). Search re-centres the map on that article (`?article=`); the rail's section list flies to each section.
+- **Left rail** — the portal's vertical puzzle-globe logo, then languages (live article counts for the top ten, more on demand), the app, the other Wikimedia projects and the footer.
+- **The map** — every article linked from English Wikipedia's Main Page (saved 10 December 2026), blooming open on load with the Explore animation from [rabbitholes](https://github.com/justinscherer/rabbitholes). "Wikipedia" sits in the middle; each Main Page section (featured article, in the news, did you know, on this day, featured picture, article for improvement) is a card ringed by its links, coloured with Codex's option colour tokens. The article for improvement's own links are left off.
+- **Search** floats over the map's top-left corner and re-centres the map on an article (`?article=`). A collapsed **key** in the bottom-left opens to list the sections and fly to each.
+- Tap any node to zoom in and bloom its own links. Drag or scroll to pan; pinch, ctrl + scroll or the buttons to zoom (cards → compact → dots).
 
 Run it: `npm install && npm run dev`, then open <http://localhost:5173/portal-map>. Code: [`src/prototypes/portal-map/`](src/prototypes/portal-map/).
 

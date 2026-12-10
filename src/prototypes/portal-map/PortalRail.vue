@@ -1,31 +1,14 @@
 <script setup lang="ts">
 /**
- * The left rail: what www.wikipedia.org has — the logo, search, languages,
- * the other Wikimedia projects, the apps and the footer — plus a key to
- * today's Main Page sections on the map.
+ * The left rail: what www.wikipedia.org has besides search — the vertical
+ * puzzle-globe logo, then the languages, the app, the other Wikimedia
+ * projects and the footer. (Search floats over the map.)
  */
 import { onBeforeUnmount, reactive, ref } from 'vue'
 import { CdxButton, CdxIcon } from '@wikimedia/codex'
-import { cdxIconArrowPrevious, cdxIconCollapse, cdxIconExpand } from '@wikimedia/codex-icons'
+import { cdxIconCollapse, cdxIconExpand } from '@wikimedia/codex-icons'
 
-import Search from '@/components/Search.vue'
-import type { SearchSubmitPayload } from '@/components/Search.vue'
 import { MORE_LANGUAGES, TOP_LANGUAGES, fetchArticleCount, formatCount } from './languages'
-import { MAIN_PAGE_DATE, SECTIONS } from './mainPage'
-
-const props = defineProps<{
-  /** The article the map is centred on after a search, if any. */
-  article?: string
-}>()
-
-const emit = defineEmits<{
-  /** Centre the map on an article. */
-  search: [title: string]
-  /** Fly to a Main Page section. */
-  section: [id: string]
-  /** Back to today's Main Page. */
-  home: []
-}>()
 
 const base = import.meta.env.BASE_URL
 const asset = (file: string) => `${base}portal/${file}`
@@ -41,10 +24,6 @@ for (const l of TOP_LANGUAGES) {
 onBeforeUnmount(() => abort.abort())
 
 const moreLanguages = ref(false)
-
-function onSubmit(payload: SearchSubmitPayload) {
-  if (payload.title) emit('search', payload.title)
-}
 
 const SISTERS = [
   {
@@ -125,68 +104,27 @@ const SISTERS = [
 <template>
   <aside class="rail" aria-label="Wikipedia">
     <header class="rail__head">
-      <a class="rail__logo" href="https://en.wikipedia.org/wiki/Main_Page" aria-label="Wikipedia">
-        <img class="rail__logo-icon" :src="asset('enwiki-25.svg')" width="50" height="50" alt="" />
-        <span class="rail__logo-words">
-          <img
+      <a class="rail__logo" href="https://en.wikipedia.org/wiki/Main_Page">
+        <img
+          class="rail__globe"
+          :src="asset('Wikipedia-logo-v2@2x.png')"
+          width="150"
+          height="137"
+          alt=""
+        />
+        <h1 class="rail__wordmark-wrap">
+          <span
             class="rail__wordmark"
-            :src="asset('wikipedia-wordmark-en-25.svg')"
-            width="120"
-            height="18"
-            alt="Wikipedia"
-          />
-          <img
-            class="rail__tagline"
-            :src="asset('wikipedia-tagline-en-25.svg')"
-            width="117"
-            height="13"
-            alt="The Free Encyclopedia"
-          />
-        </span>
+            :style="{ backgroundImage: `url(${asset('portal-sprite.svg')})` }"
+          >
+            Wikipedia
+          </span>
+          <strong class="rail__slogan">The Free Encyclopedia</strong>
+        </h1>
       </a>
-      <Search
-        class="rail__search"
-        placeholder="Search Wikipedia"
-        use-button
-        @select="emit('search', $event)"
-        @submit="onSubmit"
-      />
     </header>
 
     <div class="rail__scroll">
-      <section class="rail__section" aria-labelledby="rail-today">
-        <div class="rail__section-head">
-          <h2 id="rail-today" class="rail__heading">On the map</h2>
-          <span class="rail__meta">Main Page · {{ MAIN_PAGE_DATE }}</span>
-        </div>
-        <CdxButton
-          v-if="props.article"
-          class="rail__back"
-          weight="quiet"
-          action="progressive"
-          @click="emit('home')"
-        >
-          <CdxIcon :icon="cdxIconArrowPrevious" />
-          Back to today's Main Page
-        </CdxButton>
-        <ul class="rail__key">
-          <li v-for="s in SECTIONS" :key="s.id">
-            <button
-              type="button"
-              class="rail__key-item"
-              :style="{ '--key-color': s.color }"
-              @click="emit('section', s.id)"
-            >
-              <span class="rail__key-icon"><CdxIcon :icon="s.icon" size="small" /></span>
-              <span class="rail__key-text">
-                <span class="rail__key-label">{{ s.label }}</span>
-                <span class="rail__key-hub">{{ s.hub }} · {{ s.links.length + 1 }} articles</span>
-              </span>
-            </button>
-          </li>
-        </ul>
-      </section>
-
       <section class="rail__section" aria-labelledby="rail-langs">
         <h2 id="rail-langs" class="rail__heading">Read Wikipedia in your language</h2>
         <ul class="rail__langs">
@@ -279,166 +217,101 @@ const SISTERS = [
   width: 360px;
   height: 100%;
   min-height: 0;
-  background-color: var(--background-color-base, #fff);
-  box-shadow:
-    0 0 0 1px var(--border-color-subtle, #c8ccd1),
-    2px 0 12px rgba(0, 0, 0, 0.08);
-  color: var(--color-base, #202122);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background-color: var(--background-color-base);
+  box-shadow: var(--box-shadow-drop-medium);
+  border-right: var(--border-width-base) var(--border-style-base) var(--border-color-subtle);
+  color: var(--color-base);
 }
 
+/* The portal's vertical logo: puzzle globe, wordmark, slogan. */
 .rail__head {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-100, 16px);
-  padding: var(--spacing-100, 16px) var(--spacing-100, 16px) var(--spacing-75, 12px);
-  border-bottom: 1px solid var(--border-color-subtle, #c8ccd1);
+  padding: var(--spacing-150) var(--spacing-100) var(--spacing-100);
+  border-bottom: var(--border-width-base) var(--border-style-base) var(--border-color-subtle);
+  text-align: center;
 }
 
 .rail__logo {
-  display: flex;
+  display: inline-flex;
+  flex-direction: column;
   align-items: center;
-  gap: var(--spacing-50, 8px);
-  align-self: flex-start;
+  gap: var(--spacing-50);
+  color: var(--color-base);
   text-decoration: none;
 }
 
-.rail__logo-icon {
+.rail__globe {
   display: block;
-  width: 50px;
-  height: 50px;
-}
-
-.rail__logo-words {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.rail__wordmark,
-.rail__tagline {
-  display: block;
+  width: 150px;
   height: auto;
 }
 
-[data-theme='dark'] .rail__wordmark,
-[data-theme='dark'] .rail__tagline {
-  filter: invert(1) hue-rotate(180deg);
+.rail__wordmark-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-25);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-family: var(--font-family-serif);
+  font-size: inherit;
+  font-weight: normal;
+  line-height: normal;
 }
 
-.rail__search {
-  width: 100%;
+/* The portal's sprite, at its wordmark (as www.wikipedia.org draws it). */
+.rail__wordmark {
+  display: block;
+  width: 176px;
+  height: 32px;
+  overflow: hidden;
+  background-position: 0 -304px;
+  background-repeat: no-repeat;
+  color: transparent;
+  text-indent: -10000px;
 }
 
+.rail__slogan {
+  display: block;
+  font-family: var(--font-family-serif);
+  font-size: var(--font-size-large);
+  font-weight: normal;
+  line-height: var(--line-height-small);
+  color: var(--color-base);
+}
+
+[data-theme='dark'] .rail__wordmark {
+  filter: invert(1);
+}
+
+/* Logo and all: the whole rail scrolls. */
 .rail__scroll {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  flex: none;
 }
 
 .rail__section {
-  padding: var(--spacing-100, 16px);
-  border-bottom: 1px solid var(--border-color-subtle, #c8ccd1);
-}
-
-.rail__section-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0 var(--spacing-50, 8px);
+  padding: var(--spacing-100);
+  border-bottom: var(--border-width-base) var(--border-style-base) var(--border-color-subtle);
 }
 
 .rail__heading {
-  margin: 0 0 var(--spacing-50, 8px);
+  margin: 0 0 var(--spacing-50);
   padding: 0;
   border: 0;
-  font-family: var(--font-family-sans, sans-serif);
-  font-size: var(--font-size-medium, 16px);
-  font-weight: var(--font-weight-bold, 700);
-  line-height: var(--line-height-medium, 1.625);
-  color: var(--color-emphasized, #101418);
-}
-
-.rail__meta {
-  font-size: var(--font-size-small, 14px);
-  color: var(--color-subtle, #54595d);
-}
-
-.rail__back {
-  margin: 0 0 var(--spacing-50, 8px) calc(-1 * var(--spacing-50, 8px));
-}
-
-.rail__key {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.rail__key-item {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-75, 12px);
-  width: calc(100% + 2 * var(--spacing-50, 8px));
-  margin: 0 calc(-1 * var(--spacing-50, 8px));
-  padding: var(--spacing-50, 8px);
-  border: 0;
-  border-radius: var(--border-radius-base, 2px);
-  background: none;
-  font: inherit;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.rail__key-item:hover {
-  background-color: var(--background-color-interactive-subtle--hover, #eaecf0);
-}
-
-.rail__key-item:focus-visible {
-  outline: 2px solid var(--outline-color-progressive--focus, #36c);
-}
-
-.rail__key-icon {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  background-color: var(--key-color);
-}
-
-.rail__key-icon :deep(.cdx-icon) {
-  color: var(--color-inverted-fixed, #fff);
-}
-
-.rail__key-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.rail__key-label {
-  font-size: var(--font-size-medium, 16px);
-  line-height: var(--line-height-small, 1.375);
-}
-
-.rail__key-hub {
-  overflow: hidden;
-  font-size: var(--font-size-small, 14px);
-  line-height: var(--line-height-small, 1.375);
-  color: var(--color-subtle, #54595d);
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  font-family: var(--font-family-sans);
+  font-size: var(--font-size-medium);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-medium);
+  color: var(--color-emphasized);
 }
 
 .rail__langs {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: var(--spacing-50, 8px) var(--spacing-100, 16px);
-  margin: 0 0 var(--spacing-50, 8px);
+  gap: var(--spacing-50) var(--spacing-100);
+  margin: 0 0 var(--spacing-50);
   padding: 0;
   list-style: none;
 }
@@ -450,10 +323,10 @@ const SISTERS = [
 }
 
 .rail__lang-name {
-  font-size: var(--font-size-medium, 16px);
-  font-weight: var(--font-weight-bold, 700);
-  line-height: var(--line-height-small, 1.375);
-  color: var(--color-progressive, #36c);
+  font-size: var(--font-size-medium);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-small);
+  color: var(--color-progressive);
 }
 
 .rail__lang:hover .rail__lang-name {
@@ -461,35 +334,35 @@ const SISTERS = [
 }
 
 .rail__lang-count {
-  font-size: var(--font-size-x-small, 12px);
-  line-height: var(--line-height-x-small, 1.25);
-  color: var(--color-subtle, #54595d);
+  font-size: var(--font-size-x-small);
+  line-height: var(--line-height-x-small);
+  color: var(--color-subtle);
 }
 
 .rail__more-langs {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--spacing-25, 4px) var(--spacing-75, 12px);
-  margin: var(--spacing-75, 12px) 0 var(--spacing-50, 8px);
+  gap: var(--spacing-25) var(--spacing-75);
+  margin: var(--spacing-75) 0 var(--spacing-50);
   padding: 0;
   list-style: none;
-  font-size: var(--font-size-small, 14px);
+  font-size: var(--font-size-small);
 }
 
 .rail__toggle {
-  margin-left: calc(-1 * var(--spacing-50, 8px));
+  margin-left: calc(-1 * var(--spacing-50));
 }
 
 .rail__text {
   margin: 0;
-  font-size: var(--font-size-small, 14px);
-  line-height: var(--line-height-small, 1.375);
+  font-size: var(--font-size-small);
+  line-height: var(--line-height-small);
 }
 
 .rail__sisters {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: var(--spacing-75, 12px) var(--spacing-100, 16px);
+  gap: var(--spacing-75) var(--spacing-100);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -498,7 +371,7 @@ const SISTERS = [
 .rail__sister {
   display: flex;
   align-items: center;
-  gap: var(--spacing-50, 8px);
+  gap: var(--spacing-50);
   text-decoration: none;
 }
 
@@ -514,10 +387,10 @@ const SISTERS = [
 }
 
 .rail__sister-name {
-  font-size: var(--font-size-small, 14px);
-  font-weight: var(--font-weight-bold, 700);
-  line-height: var(--line-height-x-small, 1.25);
-  color: var(--color-progressive, #36c);
+  font-size: var(--font-size-small);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-x-small);
+  color: var(--color-progressive);
 }
 
 .rail__sister:hover .rail__sister-name {
@@ -525,26 +398,26 @@ const SISTERS = [
 }
 
 .rail__sister-tag {
-  font-size: var(--font-size-x-small, 12px);
-  line-height: var(--line-height-x-small, 1.25);
-  color: var(--color-subtle, #54595d);
+  font-size: var(--font-size-x-small);
+  line-height: var(--line-height-x-small);
+  color: var(--color-subtle);
 }
 
 .rail__foot {
-  padding: var(--spacing-100, 16px);
-  font-size: var(--font-size-x-small, 12px);
-  line-height: var(--line-height-x-small, 1.25);
-  color: var(--color-subtle, #54595d);
+  padding: var(--spacing-100);
+  font-size: var(--font-size-x-small);
+  line-height: var(--line-height-x-small);
+  color: var(--color-subtle);
 }
 
 .rail__foot p {
-  margin: 0 0 var(--spacing-50, 8px);
+  margin: 0 0 var(--spacing-50);
 }
 
 .rail__foot-links {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--spacing-75, 12px);
+  gap: var(--spacing-75);
 }
 
 /* Narrow screens: the rail becomes a top sheet over a shorter map. */
@@ -553,7 +426,13 @@ const SISTERS = [
     flex: 0 0 auto;
     width: 100%;
     height: auto;
-    max-height: 45vh;
+    max-height: 40vh;
+  }
+  .rail__head {
+    padding: var(--spacing-75);
+  }
+  .rail__globe {
+    width: 64px;
   }
 }
 </style>
