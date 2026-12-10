@@ -997,9 +997,6 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
   min-height: 0;
   overflow: hidden;
   background-color: var(--background-color-neutral-subtle);
-  /* A faint dot grid, so the map reads as a surface you can move. */
-  background-image: radial-gradient(circle, var(--border-color-subtle) 1px, transparent 1.2px);
-  background-size: 24px 24px;
   /* Label widths are measured in this font (see `measure`). */
   font-family: sans-serif;
   cursor: grab;
