@@ -785,6 +785,14 @@ function measureRelation(text: string): number {
 const shownKeep = shallowRef<Set<string> | null>(null)
 /** Nodes coming back as "Links only" turns off: shown faded for a frame, so they fade in. */
 const fadingIn = shallowRef(new Set<string>())
+/** Nodes that just came back: their lines fade in with them. */
+const returning = shallowRef(new Set<string>())
+/**
+ * Nodes that have bloomed and been hidden: when they come back they're
+ * new elements, so they skip the bloom (glide out, label fade, card fade)
+ * and just fade in where they are.
+ */
+const settledIds = shallowRef(new Set<string>())
 
 watch(
   () => (keptTarget.value ? [...keptTarget.value].sort().join('\n') : null),
@@ -797,8 +805,11 @@ watch(
       const back = nodes.value
         .map((n) => n.id)
         .filter((id) => !prev.has(id) && (!next || next.has(id)))
+      settledIds.value = new Set([...settledIds.value, ...back])
       fadingIn.value = new Set(back)
+      returning.value = new Set(back)
       requestAnimationFrame(() => requestAnimationFrame(() => (fadingIn.value = new Set())))
+      window.setTimeout(() => (returning.value = new Set()), 700)
     }
     shownKeep.value = next
     glideToNewLayout(from)
@@ -818,9 +829,8 @@ watch(
   },
 )
 
-/** Hidden by "Links only" (or just coming back). */
-const gone = (id: string) =>
-  fadingIn.value.has(id) || (!!shownKeep.value && !shownKeep.value.has(id))
+/** Hidden by "Links only". */
+const gone = (id: string) => !!shownKeep.value && !shownKeep.value.has(id)
 
 /** A link's relations as words for its line: `undefined` when there are none (or it's off). */
 function relationText(id: string): string | undefined {
@@ -1184,7 +1194,14 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
           :y1="l.y1"
           :x2="l.x2"
           :y2="l.y2"
-          :class="['pm-edge', `pm-edge--${l.kind}`, { 'pm-edge--grow': l.grow !== undefined }]"
+          :class="[
+            'pm-edge',
+            `pm-edge--${l.kind}`,
+            {
+              'pm-edge--grow': l.grow !== undefined,
+              'pm-edge--fadein': returning.has(l.a) || returning.has(l.b),
+            },
+          ]"
           :style="{ stroke: l.color, animationDelay: `${l.grow ?? 0}ms` }"
           :pathLength="l.grow !== undefined ? 1 : undefined"
         />
@@ -1202,6 +1219,8 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
           :class="{
             'pm-node--ready': t.node.ready,
             'pm-node--gone': gone(t.node.id),
+            'pm-node--hidden': fadingIn.has(t.node.id),
+            'pm-node--still': settledIds.has(t.node.id),
             'pm-node--flying': t.node.ready && !t.node.bloomed,
             'pm-node--noimg': t.node.summary !== undefined && !t.node.summary?.thumbnail,
           }"
@@ -1241,6 +1260,8 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
           :class="{
             'pm-card--centre': card.node.id === centreId,
             'pm-card--gone': gone(card.node.id),
+            'pm-card--hidden': fadingIn.has(card.node.id),
+            'pm-card--still': settledIds.has(card.node.id),
             'pm-card--hub': !!card.node.eyebrow && card.node.id !== centreId,
             'pm-card--explored': !card.node.eyebrow && card.node.id !== centreId,
             'pm-card--logo': isLogo(card.node),
@@ -1479,6 +1500,34 @@ const zoomLabel = computed(() => ['Cards', 'Compact', 'Dots'][-zoom.value])
 }
 
 /* "Links only": nodes with no Wikidata relation fade and shrink away in place. */
+/*
+ * "Show all": nodes coming back fade in where they are — no bloom. They
+ * start faded for a frame (`--hidden`), then the filter transition fades
+ * them in; `--still` skips the bloom animations they'd otherwise replay.
+ */
+.pm-node--hidden,
+.pm-card--hidden {
+  filter: opacity(0);
+}
+
+.pm-node--still.pm-node--ready {
+  animation: none;
+  opacity: 1;
+}
+
+/* (Inside .pm-world, to outrank the bloom's own label rules further down.) */
+.pm-world .pm-node--still .pm-caption,
+.pm-world .pm-node--still .pm-node-noimg,
+.pm-world .pm-card--still,
+.pm-world .pm-card--still .pm-card-thumb-label,
+.pm-world .pm-card--still .pm-card-dot-label {
+  animation: none;
+}
+
+.pm-edge--fadein {
+  animation: pm-line-fade 450ms ease both;
+}
+
 .pm-node--gone,
 .pm-card--gone {
   filter: opacity(0);
